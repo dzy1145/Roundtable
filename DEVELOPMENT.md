@@ -1,4 +1,4 @@
-# 同桌 1.0.0 开发与验收记录
+# 同桌 1.1.0 开发与验收记录
 
 ## 选型
 
@@ -11,7 +11,7 @@
 | [DSH Tavern](https://github.com/flizzywine/dsh-tavern) | 基于 DSH 的角色卡与酒馆式角色扮演。 |
 | [AI Werewolf](https://github.com/ZhiqiangBao/ai-werewolf) | 真人与大模型混合参赛，独立上下文和观战。 |
 
-本项目自行实现窗口、通信、调度、游戏与存档。可用玩法包括群聊、日常世界、狼人杀、谁是卧底和海龟汤。
+本项目自行实现窗口、通信、调度、游戏与存档。可用玩法包括群聊、日常世界、狼人杀、谁是卧底、海龟汤、谁是 AI 和猜模型。
 
 ## 代码导航
 
@@ -25,6 +25,9 @@
 | 自然发言、记忆召回、回溯 | ui/dialogue.ts、ui/threads.ts、ui/room.tsx |
 | 狼人杀规则、对局界面 | ui/wolf.ts、ui/wolfroom.tsx |
 | 两款推理游戏、词库、谜题、补位、用量 | ui/party.ts、ui/partyroom.tsx、ui/puzzles.ts、ui/cast.ts、ui/pace.tsx |
+| 个人角色、语气、分轮结算 | ui/identity.ts、ui/person.tsx、ui/voice.ts、ui/recap.tsx |
+| 谁是 AI 与猜模型 | ui/mystery.ts、ui/mysteryroom.tsx |
+| 临时目录与定向会话清理 | host/TurnScope.cs |
 | 自动化验收 | tests/、host/Checks.cs |
 
 ### 对接入口
@@ -47,6 +50,14 @@ python scripts/archive.py
 ```
 
 打包脚本支持从 DOTNET_ROOT、当前用户的 .dotnet 文件夹或 PATH 查找 SDK。打包会先做类型检查、构建、规则测试和无外网界面测试，接着发布单文件、执行原生检查及真实 WebView2 冒烟测试，最后校验并写入 publish。旧版同名文件有备份。发布物不包含账号、聊天数据、客户端本体或本机测试目录。第三方许可按实际使用的包整理在发布目录。
+
+## 1.1.0 验证范围
+
+- 规则测试涵盖 800 局狼人杀、1,000 局卧底和 250 局匿名身份游戏，以及猜模型、旧角色迁移、发言风格、投票重试、世界记忆和存档分支。批量模拟不调用线上模型。
+- 隔离界面测试包含换色与重载、乱序交卷、投票中途失败只重试缺票、两类匿名身份玩法、盲测追问、竞猜积分、结局查看以及永久删除。原生窗口检查核对圆角偏好、最大化和恢复，在隔离目录中建立本机回环对话并通过界面永久删除。
+- DSH 将 session-persistence-jsonl 的 root 指向本次临时目录。Codex 使用临时会话并关闭历史保存。Antigravity 只接受本次进程 init 事件的 UUID，使用[官方会话管理命令](https://antigravity.google/docs/cli/conversations/)定向清理。豆包只处理官方列表中工作目录完全相符的会话。
+- 真实短句单次检查中，DSH、Codex 和 Antigravity 返回预期内容。豆包会话列表中已无本次会话，末尾清理空目录失败，导致该次结果未交付。后续使用 -C 显式指定工作目录，分离空目录重试与会话清理。该调整经过离线验证，未再次调用在线模型。客户端及服务商后台日志无法由同桌核验或清除。
+- 语气体验、模型判断和自定义第三方 API 的实际表现需结合具体服务检验。发行包没有代码签名。
 
 ## 1.0.0 验证范围
 

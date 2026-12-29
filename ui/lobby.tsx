@@ -9,6 +9,8 @@ import {message,uid} from './bridge.ts'
 import {rules,commonRules} from './wolf.ts'
 import {UnderSetup,SoupSetup} from './partysetup.tsx'
 import type {UnderOptions,SoupOptions} from './party.ts'
+import {distinctModels} from './mystery.ts'
+import type {Variant} from './mystery.ts'
 
 export function StrategyFields({value,limit,change}:{value:Strategy;limit:number;change:(s:Strategy,n:number)=>void}){
   return <div className="row spread">
@@ -31,26 +33,33 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
   const [soup,setSoup]=useState<SoupOptions>({mode:h?!h.me?'watch':h.me===h.host?'host':'play':'play',host:seats[h?h.host-1-(h.me?1:0):0]?.id??seats[0].id,topic:-1})
   const [setting,setSetting]=useState(0),[world,setWorld]=useState<World>(()=>({day:1,place:worlds[0].place,time:worlds[0].time,setting:worlds[0].setting,userRole:worlds[0].userRole,roles:{},bonds:{},notes:[]}))
   const [err,warn]=useState('')
+  const [identity,disguise]=useState<Variant>(again?.mode==='identity'?again.mystery!.variant:'human')
+  const [guess,variant]=useState<Variant>(again?.mode==='models'?again.mystery!.variant:'blind')
+  const [table,setTable]=useState(again?.mystery?.players.length??Math.min(12,Math.max(4,seats.length+1)))
+  const [rounds,setRounds]=useState(again?.mystery?.limit??3)
+  const models=mode==='models'?distinctModels(seats.filter(s=>desk.lib.configs.some(c=>c.id===s.source)),desk.lib.configs):[]
+  const extra=desk.lib.configs.filter(c=>c.model&&!seats.some(s=>s.source===c.id&&(!s.model||s.model===c.model)))
   const [advanced,toggle]=useState(false)
-  const names={talk:seats.slice(0,3).map(s=>s.name).join('、')+(seats.length>3?'等的群聊':'的群聊'),life:setting===3?'新世界':worlds[setting].name,wolf:size+' 人狼人杀',under:under.size+' 人谁是卧底',soup:'海龟汤'}
+  const names={talk:seats.slice(0,3).map(s=>s.name).join('、')+(seats.length>3?'等的群聊':'的群聊'),life:setting===3?'新世界':worlds[setting].name,wolf:size+' 人狼人杀',under:under.size+' 人谁是卧底',soup:'海龟汤',identity:identity==='human'?'找出真人':'谁在演 AI',models:guess==='blind'?'模型盲测':'模型竞猜'}
   const choose=(v:Mode)=>{setMode(v);setName('');warn('');toggle(false)}
-  const allowed=mode==='life'?!!world.setting.trim():mode==='wolf'?seats.length<=(watch?size:size-1):
+  const allowed=mode==='identity'?seats.length<table:mode==='models'?models.length>=2&&seats.every(s=>desk.lib.configs.some(c=>c.id===s.source)):mode==='life'?!!world.setting.trim():mode==='wolf'?seats.length<=(watch?size:size-1):
     mode==='under'?seats.length<=under.size-(under.watch?0:1)&&(!under.custom||under.custom.every(t=>t.trim())):
     mode==='soup'&&soup.mode==='host'&&soup.custom?!!soup.custom.answer.trim()&&!!soup.custom.face.trim():true
   const start=()=>{
     if(!mode||!allowed)return
     try{
       const r=desk.create({name:name.trim()||names[mode],mode,seats,context,world:mode==='life'?world:undefined,wolf:mode==='wolf'?{size,watch,local}:undefined,
+        mystery:mode==='identity'||mode==='models'?{variant:mode==='identity'?identity:guess,size:table,rounds}:undefined,
         under:mode==='under'?under:undefined,soup:mode==='soup'?{...soup,custom:soup.mode==='host'&&soup.custom?{...soup.custom,title:soup.custom.title.trim()||'无题'}:undefined}:undefined})
       r.strategy=style;r.limit=limit;desk.update(r);close()
     }catch(e){warn(message(e))}
   }
-  const modeTitles={talk:'开始聊天',life:'进入世界',wolf:'发牌',under:'发词',soup:'开局'}
-  const kinds:Mode[]=['talk','life','wolf','under','soup']
+  const modeTitles={talk:'开始聊天',life:'进入世界',wolf:'发牌',under:'发词',soup:'开局',identity:'抽取身份',models:'开始猜模型'}
+  const kinds:Mode[]=['talk','life','wolf','under','soup','identity','models']
   const players=watch?size:size-1
   return <Modal title={mode?modes[mode]:'选择玩法'} close={close} width={548} back={mode?()=>{setMode(null);warn('')}:undefined} footer={mode?buttons(close,start,modeTitles[mode],!allowed):undefined}>
-    {!mode?<><div className="roster">{seats.map(s=><button key={s.id} title={s.name+' · '+bindLabel(s,desk.lib.configs)} onClick={()=>openEdit(s)}><Avatar n={s.avatar} size={28}/>{s.name}</button>)}</div>
-      <div className="mode-grid">{kinds.map(k=><button key={k} className="mode-card" onClick={()=>choose(k)}><div className="row"><ModeIcon mode={k} size={25}/><ArrowUpRight size={16}/></div><strong>{modes[k]}</strong><span className="sub">{{talk:'话题讨论、自由接话',life:'角色扮演、关系与记忆',wolf:'6 人快局、9 人警长局',under:'描述与投票、白板局',soup:'猜谜、主持或旁观'}[k]}</span></button>)}</div>
+    {!mode?<><div className="roster">{seats.map(s=><button key={s.id} title={s.name+' · '+bindLabel(s,desk.lib.configs)} onClick={()=>openEdit(s)}><Avatar n={s.avatar} color={s.color} size={28}/>{s.name}</button>)}</div>
+      <div className="mode-grid">{kinds.map(k=><button key={k} className="mode-card" onClick={()=>choose(k)}><div className="row"><ModeIcon mode={k} size={25}/><ArrowUpRight size={16}/></div><strong>{modes[k]}</strong><span className="sub">{{talk:'话题讨论、自由接话',life:'角色扮演、关系与记忆',wolf:'6 人快局、9 人警长局',under:'描述与投票、白板局',soup:'猜谜、出题或旁观',identity:'找真人、识破模仿者',models:'盲测配对、同桌竞猜'}[k]}</span></button>)}</div>
     </>:<>
       <Field label={mode==='life'?'世界名称':'房间名称'}><input aria-label="房间名称" maxLength={45} value={name} placeholder={names[mode]} onChange={e=>setName(e.target.value)}/></Field>
       {mode==='talk'&&<>
@@ -66,10 +75,25 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
           <Field label="时间"><input aria-label="时间" maxLength={50} value={world.time} onChange={e=>setWorld({...world,time:e.target.value})}/></Field></div>
         <Field label="我的身份"><input aria-label="我的身份" maxLength={100} value={world.userRole} onChange={e=>setWorld({...world,userRole:e.target.value})}/></Field>
         <details open><summary>伙伴身份与初始关系<ChevronRight size={15}/></summary>
-          {seats.map(s=><div className="row role-row" key={s.id}><span className="row"><Avatar n={s.avatar} size={24}/>{s.name}</span>
+          {seats.map(s=><div className="row role-row" key={s.id}><span className="row"><Avatar n={s.avatar} color={s.color} size={24}/>{s.name}</span>
             <input aria-label={s.name+'的身份'} placeholder={s.job} maxLength={100} value={world.roles[s.id]??''} onChange={e=>setWorld({...world,roles:{...world.roles,[s.id]:e.target.value}})}/>
             <input aria-label={s.name+'的关系'} placeholder="刚认识" maxLength={220} value={world.bonds[s.id]??''} onChange={e=>setWorld({...world,bonds:{...world.bonds,[s.id]:e.target.value}})}/></div>)}
         </details>
+      </>}
+      {mode==='identity'&&<>
+        <Field label="玩法"><Segmented value={identity} items={[['human','找出真人'],['robot','谁在演 AI']]} set={disguise}/></Field>
+        <div className="row"><b className="grow">人数</b><Counter min={Math.min(12,Math.max(3,seats.length+1))} max={12} value={table} set={setTable}/></div>
+        <div className="rules">{identity==='human'?'你是唯一的真人。所有人用随机身份回答同一道题，你要躲过其他人的票。':'一人故意用机器口吻回答，你和其他玩家要找出模仿者。'}<br/>最多三题 · 同时投票{table>seats.length+1?' · 自动补位 '+(table-seats.length-1)+' 人':''}</div>
+        {!allowed&&<div className="errorText">需要为你的角色保留一个席位</div>}
+      </>}
+      {mode==='models'&&<>
+        <Field label="玩法"><Segmented value={guess} items={[['blind','盲测配对'],['contest','一起竞猜']]} set={variant}/></Field>
+        {guess==='contest'&&<div className="row"><b className="grow">题数</b><Counter min={1} max={10} value={rounds} set={setRounds}/></div>}
+        <div className="rules">{guess==='blind'?'同题匿名作答，最多追问两次。每个答案对应一款模型。':'每轮随机抽一款模型回答。你和伙伴独立竞猜，每猜中一次得 1 分。'}</div>
+        <Field label="候选模型"><div className="roster">{models.map(d=><span key={d.label}>{d.label}</span>)}</div></Field>
+        {models.length<seats.length&&<span className="sub">同名模型只取首个席位</span>}
+        {!allowed&&<div className="errorText">至少需要两款不同的可用模型</div>}
+        {extra.length>0&&seats.length<12&&<div className="roster">{extra.map(c=><button key={c.id} onClick={()=>setSeats([...seats,modelSeat(c)])}><Plus size={13}/>{bindLabel(modelSeat(c),desk.lib.configs)}</button>)}</div>}
       </>}
       {mode==='under'&&<UnderSetup value={under} set={setUnder} count={seats.length}/>}
       {mode==='soup'&&<SoupSetup value={soup} set={setSoup} seats={seats}/>}
@@ -82,7 +106,7 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
         {!allowed?<div className="errorText">已选伙伴超过 {players} 个可用席位</div>:<div className="textline">{seats.length<players?'按当前队伍顺序补足 '+(players-seats.length)+' 个独立席位':'队伍已满席'}</div>}
       </>}
       <button type="button" className="row foldTitle" onClick={()=>toggle(!advanced)}><SlidersHorizontal size={15}/>席位设置<span className="grow"/><Avatars seats={seats} size={24}/><ChevronDown size={15}/></button>
-      {advanced&&<div className="groupbox">{seats.map(s=><button className="row personline" key={s.id} onClick={()=>openEdit(s)}><Avatar n={s.avatar} size={29}/><span className="grow">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><ChevronRight size={14}/></button>)}</div>}
+      {advanced&&<div className="groupbox">{seats.map(s=><button className="row personline" key={s.id} onClick={()=>openEdit(s)}><Avatar n={s.avatar} color={s.color} size={29}/><span className="grow">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><ChevronRight size={14}/></button>)}</div>}
       {err&&<div className="errorText">{err}</div>}
     </>}
     {edit&&<SeatEditor value={edit} scope="本次组队" onSave={s=>setSeats(seats.map(v=>v.id===s.id?s:v))} close={()=>openEdit(null)}/>}
@@ -91,7 +115,7 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
 function TeamName({seats,update,close}:{seats:Seat[];update?:Team;close:()=>void}){
   const [name,setName]=useState(update?.name??'')
   return <Modal title={update?'重命名队伍':'保存队伍'} width={405} close={close} footer={buttons(close,()=>{if(update){update.name=name.trim();desk.saveLib()}else desk.saveTeam(name.trim(),seats);close();desk.notify('队伍已保存')},'保存',!name.trim())}>
-    <div className="roster">{seats.map(s=><span key={s.id}><Avatar n={s.avatar} size={28}/>{s.name}</span>)}</div>
+    <div className="roster">{seats.map(s=><span key={s.id}><Avatar n={s.avatar} color={s.color} size={28}/>{s.name}</span>)}</div>
     <input autoFocus aria-label="队伍名称" value={name} maxLength={32} placeholder="队伍名称" onChange={e=>setName(e.target.value)}/>
   </Modal>
 }
@@ -180,7 +204,7 @@ export function Lobby(){
         return <article key={s.id} className={'person-card'+(active?' chosen':'')} data-seat={s.id}>
           <button className="person-body" aria-label={s.name} aria-pressed={active} onClick={()=>desk.toggle(s)}>
             <span className="select-dot">{active?<Check size={13} strokeWidth={2.8}/>:<Plus size={14} strokeWidth={1.8}/>}</span>
-            <Avatar n={s.avatar} size={66}/>
+            <Avatar n={s.avatar} color={s.color} size={66}/>
             <span className="person-name"><b>{s.name}</b>{tab==='roles'&&s.job&&<small>{s.job}</small>}</span>
             <span className="caption clip">{tab==='roles'?s.bio||s.job:c?localNames[c.kind]:s.job}</span>
             <span className={'model-tag'+(['未找到','待登录','待配置'].includes(status)?' missing':'')} title={status}><i/>{bindLabel(s,lib.configs)}</span>
@@ -191,7 +215,7 @@ export function Lobby(){
       {!seats.length&&<div className="blank full"><Search size={24}/>没有匹配结果</div>}
     </div></div>
     <div className="tray"><div className="tray-inner">
-      {selected.length?<><div className="chosen-people">{selected.slice(0,4).map(p=><button key={p.id} title={'移除 '+p.name} aria-label={'移除 '+p.name} onClick={()=>desk.toggle(p)}><Avatar n={p.avatar} size={27}/><span>{p.name}</span><X size={12}/></button>)}
+      {selected.length?<><div className="chosen-people">{selected.slice(0,4).map(p=><button key={p.id} title={'移除 '+p.name} aria-label={'移除 '+p.name} onClick={()=>desk.toggle(p)}><Avatar n={p.avatar} color={p.color} size={27}/><span>{p.name}</span><X size={12}/></button>)}
         {selected.length>4&&<button onClick={()=>expand(true)}>+{selected.length-4}</button>}</div>
         <span className="grow"/><IconButton label="保存队伍" onClick={()=>saveTeam(true)}><Bookmark size={18}/></IconButton>
         <button className="inline clear" onClick={()=>{lib.selected=[];desk.saveLib()}}>清空</button></>:
@@ -204,6 +228,6 @@ export function Lobby(){
     {picker&&<ModelPicker close={()=>showPicker(false)}/>}
     {setup&&<Setup initial={selected} close={()=>start(false)}/>}
     {team&&<TeamName seats={selected} close={()=>saveTeam(false)}/>}
-    {expanded&&<Modal title="已选伙伴" close={()=>expand(false)} width={415}><div className="roster">{selected.map(s=><button key={s.id} onClick={()=>desk.toggle(s)}><Avatar n={s.avatar} size={28}/>{s.name}<X size={13}/></button>)}</div></Modal>}
+    {expanded&&<Modal title="已选伙伴" close={()=>expand(false)} width={415}><div className="roster">{selected.map(s=><button key={s.id} onClick={()=>desk.toggle(s)}><Avatar n={s.avatar} color={s.color} size={28}/>{s.name}<X size={13}/></button>)}</div></Modal>}
   </div>
 }

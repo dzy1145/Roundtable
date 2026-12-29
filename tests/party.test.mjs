@@ -21,10 +21,10 @@ test('1000 局卧底，轮流描述、匿名投票、加投、封闭视角、存
     let turns=0
     while(!g.result){
       if(++turns>600)assert.fail('死循环')
-      const n=speaker(g),p=person(g,n)
+      const n=voting(g)?g.queue[Math.floor(dice()*g.queue.length)]:speaker(g),p=person(g,n)
       assert.ok(p.alive)
       if(turns%8===1){
-        const prompt=partyPrompt(g)
+        const prompt=partyPrompt(g,n)
         for(const w of custom){
           assert.equal(prompt.includes(w),card(g,n)===w)
           assert.ok(!publicJournal(g).join('').includes(w))
@@ -32,12 +32,12 @@ test('1000 局卧底，轮流描述、匿名投票、加投、封闭视角、存
         g=JSON.parse(JSON.stringify(g))
       }
       if(voting(g)){
-        const v=choices(g)
+        const v=choices(g,n)
         assert.ok(v.length>0)
         assert.ok(v.every(i=>i!==n&&person(g,i).alive))
         const before=publicJournal(g),length=g.queue.length
         const pick=v[Math.floor(dice()*v.length)]
-        advance(g,parseParty(g,'我投给'+pick+'号。'))
+        advance(g,parseParty(g,'我投给'+pick+'号。',n),n)
         if(length>1)assert.deepEqual(publicJournal(g),before)
       }else advance(g,{text:'新的说法'+turns})
     }
@@ -54,11 +54,17 @@ test('词语泄露、非法票不改变局面，平票只有未上台者能加�
   assert.throws(()=>advance(g,{pick:speaker(g)}))
   assert.throws(()=>parseParty(g,'我选2或3'))
   assert.deepEqual(g,before)
-  for(const pick of [2,1,1,2])advance(g,{pick})
+  assert.equal(speaker(g),0)
+  const prompt=partyPrompt(g,2)
+  advance(g,{pick:2},4)
+  assert.throws(()=>advance(g,{pick:1},4))
+  assert.equal(partyPrompt(g,2),prompt)
+  assert.throws(()=>advance(g,{pick:2},2))
+  for(const n of [3,1,2])advance(g,{pick:n===1?2:1},n)
   assert.equal(g.phase,'duel');assert.deepEqual(g.queue,[1,2])
   advance(g,{text:'还是比较重'});advance(g,{text:'其实挺轻的'})
-  assert.equal(g.phase,'revote');assert.deepEqual(g.queue,[3,4]);assert.deepEqual(choices(g),[1,2])
-  advance(g,{pick:1});advance(g,{pick:2})
+  assert.equal(g.phase,'revote');assert.deepEqual(g.queue,[3,4]);assert.deepEqual(choices(g,3),[1,2]);assert.deepEqual(choices(g,2),[])
+  advance(g,{pick:1},4);advance(g,{pick:2},3)
   assert.equal(g.round,2);assert.equal(g.players.filter(p=>p.alive).length,4)
 })
 test('白板独自混入最后三人即胜',()=>{
@@ -66,7 +72,7 @@ test('白板独自混入最后三人即胜',()=>{
   let i=0
   for(const out of g.players.filter(p=>p.role==='平民').slice(0,2)){
     while(!voting(g))advance(g,{text:'描述'+(++i)})
-    while(voting(g)&&!g.result)advance(g,{pick:speaker(g)===out.n?choices(g)[0]:out.n})
+    while(voting(g)&&!g.result){const n=g.queue.at(-1);advance(g,{pick:n===out.n?choices(g,n)[0]:out.n},n)}
   }
   assert.equal(g.result,'白板获胜')
 })

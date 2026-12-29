@@ -49,9 +49,9 @@ export function SeatEditor({value,close,room,onSave,onDelete,scope='角色卡'}:
   const duplicate=roster.some(m=>m.id!==s.id&&m.name===s.name.trim())||room?.user===s.name.trim()
   const valid=s.name.trim()&&!duplicate&&!s.name.includes('@')&&!!desk.lib.configs.find(c=>c.id===s.source)
   return <Modal title={scope} close={close} width={536} className="seat-modal" footer={<>{onDelete&&<IconButton label="删除角色" className="red mr-auto" onClick={()=>del(true)}><Trash2 size={17}/></IconButton>}{buttons(close,()=>{onSave({...s,name:s.name.trim(),job:s.job.trim()||'伙伴'});close()},'保存',!valid)}</>}>
-    <div className="row form-head"><Avatar n={s.avatar} size={66} soft/><Field label="名字" className="grow"><input aria-label="名字" placeholder="角色名" maxLength={18} value={s.name} onChange={e=>patch({name:e.target.value})}/></Field><Field label="身份" className="grow"><input aria-label="身份" maxLength={16} value={s.job} onChange={e=>patch({job:e.target.value})}/></Field></div>
+    <div className="row form-head"><Avatar n={s.avatar} color={s.color} size={66} soft/><Field label="名字" className="grow"><input aria-label="名字" placeholder="角色名" maxLength={18} value={s.name} onChange={e=>patch({name:e.target.value})}/></Field><Field label="身份" className="grow"><input aria-label="身份" maxLength={16} value={s.job} onChange={e=>patch({job:e.target.value})}/></Field></div>
     {duplicate&&<div className="errorText">名字已被使用</div>}
-    <AvatarPick value={s.avatar} set={avatar=>patch({avatar})}/>
+    <AvatarPick value={s.avatar} set={avatar=>patch({avatar})} color={s.color} tint={color=>patch({color})}/>
     <Field label="一句话介绍"><input aria-label="一句话介绍" maxLength={46} value={s.bio} onChange={e=>patch({bio:e.target.value})}/></Field>
     <Field label={local?'本房间人设':'永久设定'} optional={local&&card&&s.localPersona&&<button className="inline" onClick={()=>patch({tone:card.tone,localPersona:false})}>恢复永久设定</button>}><textarea aria-label="角色设定" value={s.tone} rows={3} maxLength={5000} onChange={e=>patch({tone:e.target.value,localPersona:local})}/></Field>
     <Field label="感兴趣的话题"><input aria-label="感兴趣的话题" placeholder="电影、旅行、摄影" maxLength={400} value={s.interest} onChange={e=>patch({interest:e.target.value})}/></Field>

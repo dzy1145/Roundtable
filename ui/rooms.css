@@ -29,6 +29,11 @@
 .stamp{text-align:center;font-size:11.5px;color:var(--quiet);margin:4px 0 18px}
 .bubble-row{display:flex;align-items:flex-start;gap:12px}
 .bubble-row.self{justify-content:flex-end}
+.bubble-row.self>.avatar{order:1}
+.own-card{display:flex;align-items:center;gap:5px;padding:3px 8px 3px 4px;font-size:13px;border-radius:10px;flex:none}
+.own-card:hover{background:var(--hover)}
+.own-card>svg{color:var(--quiet)}
+@container (max-width:795px){.own-card>strong,.own-card>svg{display:none}.own-card{padding:2px}}
 .bubble-row>.avatar{margin-top:2px}
 .message-block{min-width:0;max-width:calc(100% - 52px);flex:1}
 .self .message-block{display:flex;flex-direction:column;align-items:flex-end;max-width:84%;flex:initial}

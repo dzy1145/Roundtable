@@ -26,7 +26,7 @@ const write=(filename,value)=>writeFileSync(join(stage,filename),value,{flag:'wx
 run(exe,'node_modules/typescript/bin/tsc','-p','tsconfig.json')
 run(exe,'scripts/build.mjs')
 run(exe,'--test','tests/*.test.mjs')
-for(const test of ['smoke','party-ui','restore'])run(exe,'tests/'+test+'.mjs')
+for(const test of ['smoke','party-ui','mystery-ui','restore'])run(exe,'tests/'+test+'.mjs')
 run(dotnet,'publish','host/Roundtable.csproj','--no-restore','-c','Release','-o',join(stage,'native'),'-v:q')
 const file='同桌.exe'
 const deployed=join(stage,file)

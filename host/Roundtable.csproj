@@ -15,7 +15,7 @@
     <DebugType>embedded</DebugType>
     <Product>同桌 · Roundtable</Product>
     <AssemblyName>Roundtable</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

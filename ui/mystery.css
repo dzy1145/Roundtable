@@ -1,0 +1,25 @@
+.mystery .party-history{display:flex;flex-direction:column}
+.quiz-opening{margin:auto;max-width:410px;padding:28px 0 42px}
+.quiz-opening h2{font-size:23px;font-weight:600;letter-spacing:.02em}
+.quiz-opening p{color:var(--muted);font-size:14px;line-height:1.95;margin:13px 0 0}
+.quiz-round h2{font-size:17px;line-height:1.65;overflow-wrap:anywhere;font-weight:600;margin:16px 0 20px;white-space:pre-wrap;user-select:text}
+.quiz-round{min-width:0;padding-bottom:14px}
+.quiz-round>.party-line{padding:14px 2px;margin:0;border-top:1px solid var(--line)}
+.quiz-round .party-line .col{gap:4px}
+.quiz-round .party-line .col>span{user-select:text}
+.letter{flex:none;display:inline-grid;place-items:center;font-size:13px;font-weight:600;font-style:normal;width:27px;height:27px;border-radius:9px;background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.blind-picks,.candidate-list,.ballot-grid{margin:14px 0;display:grid;gap:12px}
+.blind-picks>.row{gap:8px;overflow-wrap:anywhere}
+.blind-picks .select{min-width:0;flex:1}
+.blind-picks .select select{font-size:12px;padding-inline:9px 27px}
+.ballot-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));font-size:12px}
+.ballot-grid>.row{min-width:0;gap:6px}
+.candidate-list{font-size:13px;line-height:1.45;overflow-wrap:anywhere;color:var(--muted)}
+.score-row{font-size:13px;padding:5px 0}
+.quiz-round .hit,.blind-picks .hit{color:var(--positive)}
+.quiz-round .miss,.blind-picks .miss{color:var(--bad)}
+.mystery .party-actions{max-height:48%;overflow:auto;flex-shrink:0}
+.mystery .party-actions .options{gap:6px;flex-wrap:wrap}
+.mystery .party-actions .options .btn{height:auto;min-height:30px;white-space:normal;overflow-wrap:anywhere}
+.mystery .party-actions textarea{width:100%}
+.mystery .party-person .col{gap:2px}

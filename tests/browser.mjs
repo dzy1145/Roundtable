@@ -31,11 +31,16 @@ export async function sandbox(){
           case 'models':result=[];break
           case 'ask':
             requests.push(args)
+            if(window.testState.respond){
+              try{result=await window.testState.respond(args)}
+              catch{ok=false}
+              break
+            }
             await new Promise(r=>setTimeout(r,window.testState.delay))
             if(window.testState.fail){ok=false;window.testState.fail=false;break}
             result=window.testState.answers.shift()??'收到。[[接话|停]]'
             break
-          case 'trash':delete simulatedData[args.key];break
+          case 'eraseRoom':delete simulatedData[args.key];simulatedData.library=args.library;break
         }
         for(const f of handlers)f({data:{id,ok,result:structuredClone(result),error:ok?'':'连接测试：失败'}})
       }

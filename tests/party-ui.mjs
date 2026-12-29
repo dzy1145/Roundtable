@@ -59,6 +59,9 @@ try{
   const next=await current()
   await click('揭晓');await page.getByRole('dialog').getByRole('button',{name:'揭晓'}).click()
   await visible(next.story.answer);console.log('PASS 汤底隔离、判定纠错、出题、提问、提示、观战、调用上限、连续推进及揭晓')
+  await click('汤底与问答')
+  assert.ok((await page.getByRole('dialog').innerText()).includes(next.story.answer))
+  await click('关闭面板')
   await click('伙伴大厅');await choose('谁是卧底');await click('旁观')
   await page.getByRole('switch',{name:'白板'}).click()
   await click('自定义');await type('词语一','钥匙');await type('词语二','门禁卡');await click('发词')
@@ -81,11 +84,31 @@ try{
   await answers(mine.players.map(p=>'又有一个想法'+p.n))
   if(mine.queue[0]!==mine.me)await click('开始')
   await type('我的描述','在街上见过它。')
-  const beforeVote=(await current()).queue.length-1
-  await answers([...Array.from({length:beforeVote},(_,i)=>'新的线索'+i),...mine.players.filter(p=>p.n!==mine.me).map(p=>p.n===1?'2':'1')])
+  await page.evaluate(()=>{
+    const s=window.testState
+    s.ballots=[];s.i=0
+    s.respond=({prompt})=>{
+      if(!prompt.includes('候选座位'))return '新线索'+(++s.i)
+      const actor=Number(prompt.match(/你是 (\d+) 号/)[1])
+      return new Promise((resolve,reject)=>s.ballots.push({actor,resolve:()=>resolve(actor===1?'2':'1'),reject}))
+    }
+  })
   await click('发言')
   await b('确认投票').waitFor({timeout:7000})
+  assert.equal(await page.evaluate(()=>window.testState.ballots.length),mine.players.length-1)
   await page.locator('.party-actions .options button').first().click();await click('确认投票')
+  const mid=await current()
+  assert.equal(mid.votes.length,1)
+  assert.equal(mid.votes[0].who,mine.me)
+  assert.equal(mid.log.filter(e=>e.kind==='开票').length,0)
+  await page.evaluate(()=>{const list=window.testState.ballots;list.slice(1).reverse().forEach(b=>b.resolve());list[0].reject()})
+  await b('继续投票').waitFor()
+  const failed=await current()
+  assert.equal(failed.votes.length,mine.players.length-1)
+  assert.equal(failed.log.filter(e=>e.kind==='开票').length,0)
+  await click('继续投票')
+  const retry=await page.evaluate(()=>{const list=window.testState.ballots;const last=list.at(-1);last.resolve();return [list.length,list[0].actor,last.actor]})
+  assert.equal(retry[1],retry[2]);assert.equal(retry[0],mine.players.length)
   await page.waitForFunction(()=>{const db=window.testState.simulatedData;const g=db['room-'+db.library.rooms[0].id].party;return !!g.result||g.round===2},null,{timeout:8000})
   assert.equal(faults.length,0)
   console.log('PASS 卧底自定义词、旁观、全知、白板、补位、真人参与和开票')

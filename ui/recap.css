@@ -1,0 +1,17 @@
+.review-outcome{display:grid;gap:10px}
+.review-outcome h2{font-size:19px}
+.review-outcome p,.review-record p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75;margin:0;user-select:text}
+.review-record>p b,.review-record small,.review-outcome small{color:var(--sub);font-size:12px}
+.review-seats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 7px}
+.review-seats .col{min-width:0;gap:0;font-size:13px}
+.review-seats .row{gap:7px;min-width:0}
+.review-seats small{font-size:11px;overflow-wrap:anywhere}
+.review-tabs{border-top:1px solid var(--line);padding-top:13px;flex-wrap:wrap}
+.review-record{display:grid;gap:13px;font-size:13px}
+.review-line{display:flex;gap:10px}
+.review-line>div{min-width:0}
+.review-record details .review-line{margin-top:12px}
+.ballot-result{background:var(--wash);border-radius:13px;padding:12px 15px;display:grid;gap:7px}
+.tally-row{display:grid;grid-template-columns:40px minmax(38px,1fr) 40px 2fr;align-items:center;gap:12px;font-size:12px}
+.tally-bar,.tally-bar i{height:6px;border-radius:6px;background:var(--line)}
+.tally-bar i{display:block;background:var(--accent)}

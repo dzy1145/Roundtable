@@ -1,17 +1,20 @@
 import {rpc, load, save, message, uid, clock, dateText, short} from './bridge.ts'
 import {catalog,asConfig,displayModel,isApi,modes,initialModels} from './types.ts'
+import {humanSeat,upgradeIdentity} from './identity.ts'
+import type {MysteryOptions} from './mystery.ts'
+import {newMystery,askQuestion,beginBallot,aiSeat,myTurn,computerTurns,mysteryPrompt,submitAI,replyToQuestion,cast,mysteryJournal} from './mystery.ts'
 import type {Seat,Room,Job,Config,Library,Model,Line,Client,World,Note,Mode,Team} from './types.ts'
 import {acceptTurn,schedule,dialoguePrompt,parseDialogue} from './dialogue.ts'
 import {newGame,move,action,botMove,parseMove,gamePrompt,phaseText,player,visible,night} from './wolf.ts'
 import type {Move} from './wolf.ts'
-import {newUnder,newSoup,speaker,person,partyPhases,partyPrompt,parseParty,advance,publicJournal} from './party.ts'
+import {newUnder,newSoup,voting,speaker,person,partyPhases,partyPrompt,parseParty,advance,publicJournal} from './party.ts'
 import type {PartyMove,UnderOptions,SoupOptions} from './party.ts'
 import {pairs,soups} from './puzzles.ts'
 import {bookmark,forkRoom} from './threads.ts'
 import type {Bookmark} from './types.ts'
 
 export type Page='home'|'settings'|'connections'|'teams'|'room'
-export type NewRoom={mode:Mode;name:string;context:string;seats:Seat[];world?:World;wolf?:{size:6|9;watch:boolean;local:boolean};under?:UnderOptions;soup?:SoupOptions}
+export type NewRoom={mode:Mode;name:string;context:string;seats:Seat[];world?:World;wolf?:{size:6|9;watch:boolean;local:boolean};under?:UnderOptions;soup?:SoupOptions;mystery?:MysteryOptions}
 const SYM='system'
 const nap=(duration:number)=>new Promise(resolve=>setTimeout(resolve,duration))
 function renameDuplicates(seats:Seat[],user:string){
@@ -67,7 +70,14 @@ class Desk{
   async start(){
     try{
       const loaded=await load<Library>('library')
-      if(loaded?.schema===1)this.lib=loaded
+      if(loaded?.schema===1){
+        this.lib=loaded
+        if(loaded.recent){
+          delete loaded.recent
+          // Discard legacy cross-room play history from both index generations.
+          await save('library',loaded);await save('library',loaded)
+        }
+      }
       else if(loaded)throw new Error('此版本不能读取本地数据')
       this.loaded=true;this.refresh()
       await rpc('ready')
@@ -93,12 +103,13 @@ class Desk{
   }
   saveLib=()=>{this.persist('library',this.lib);this.refresh()}
   update(r:Room,touch=true){
+    if(this.erasing.has(r.id))return
     clearTimeout(this.drafts.get(r.id));this.drafts.delete(r.id)
     this.rooms.set(r.id,r)
     if(touch)r.at=Date.now()
     this.persist('room-'+r.id,r)
     if(touch){
-      this.lib.rooms=[{id:r.id,mode:r.mode,name:r.name,at:r.at,pinned:r.pinned},...this.lib.rooms.filter(x=>x.id!==r.id)]
+      this.lib.rooms=[{id:r.id,mode:r.mode,name:r.name,at:r.at,pinned:r.pinned,puzzle:r.party?.index},...this.lib.rooms.filter(x=>x.id!==r.id)]
       this.saveLib()
     }else this.refresh()
   }
@@ -112,18 +123,34 @@ class Desk{
     if(go!==this.token)return
     this.rooms.set(id,room);this.current=id;this.page='room'
     if(room.game&&!this.jobs.has(id))room.game.auto=false
+    if(upgradeIdentity(room))this.update(room,false)
     this.refresh()
   }
+  erasing=new Set<string>()
   async remove(id:string){
+    if(this.erasing.has(id))return
     if(this.jobs.has(id))throw new Error('请先停止本房间的任务')
+    this.erasing.add(id)
     clearTimeout(this.drafts.get(id));this.drafts.delete(id)
-    await Promise.allSettled([...this.saves])
-    await rpc('trash',{key:'room-'+id})
-    this.unsaved.delete('room-'+id)
-    this.lib.rooms=this.lib.rooms.filter(x=>x.id!==id)
-    this.rooms.delete(id);this.errors.delete(id)
-    if(this.current===id)this.setPage('home')
-    this.saveLib()
+    try{
+      await Promise.allSettled([...this.saves])
+      const key='room-'+id
+      await rpc('settleRoom',{room:id})
+      const clean={...this.lib,rooms:this.lib.rooms.filter(x=>x.id!==id)}
+      // Remove from the in-memory index before RPC so a different room finishing
+      // in the background cannot put this one back into the fallback index.
+      const previous=this.lib.rooms.find(x=>x.id===id)
+      this.lib.rooms=clean.rooms;delete this.lib.recent
+      try{await rpc('eraseRoom',{key,library:clean})}catch(e){
+        if(previous)this.lib.rooms.push(previous)
+        this.saveLib()
+        throw e
+      }
+      this.unsaved.delete(key)
+      this.rooms.delete(id);this.errors.delete(id)
+      if(this.current===id)this.setPage('home')
+      this.saveLib()
+    }finally{this.erasing.delete(id)}
   }
   toggle(s:Seat){
     const index=this.lib.selected.findIndex(x=>x.id===s.id)
@@ -137,40 +164,43 @@ class Desk{
     this.lib.teams.unshift(team);this.saveLib()
   }
   create(input:NewRoom){
-    const seats=renameDuplicates(structuredClone(input.seats),this.lib.user)
+    const human=humanSeat(input.seats)
+    const seats=renameDuplicates(structuredClone(input.seats),human.name)
     if(!seats.length)throw new Error('请先选择伙伴')
-    const r:Room={id:uid(),name:input.name.trim()||modes[input.mode],user:this.lib.user,avatar:this.lib.avatar,
+    const r:Room={id:uid(),name:input.name.trim()||modes[input.mode],persona:human,user:human.name,avatar:human.avatar,color:human.color,
       seats,mode:input.mode,context:input.context,at:Date.now(),lines:[],limit:this.lib.limit,strategy:this.lib.strategy,
       world:input.world}
+    if(input.mystery){
+      r.mystery=newMystery(input.mystery,seats,this.lib.configs,human)
+      r.persona=r.mystery.players[r.mystery.me-1]
+    }
     if(input.under||input.soup){
-      const human={...seats[0],id:'human',name:r.user,avatar:r.avatar}
-      const recent=this.lib.recent??={under:[],soup:[]}
-      const g=r.party=input.under?newUnder({...input.under,skip:recent.under},seats,human)
-        :newSoup({...input.soup!,skip:recent.soup},seats,human)
-      if(g.index>=0){
-        const size=g.type==='under'?pairs.length:soups.length
-        const next=[...recent[g.type].filter(i=>i!==g.index),g.index]
-        recent[g.type]=next.length>=size?[g.index]:next
-      }
+      const size=input.under?pairs.length:soups.length
+      const latest=this.lib.rooms.filter(x=>x.mode===input.mode&&x.puzzle!==undefined&&x.puzzle>=0)
+      const skip=Array.from(new Set(latest.map(x=>x.puzzle!))).slice(0,size-1).reverse()
+      const g=r.party=input.under?newUnder({...input.under,skip},seats,human)
+        :newSoup({...input.soup!,skip},seats,human)
+      if(g.type==='under'&&g.me)r.continuous=true
     }
     if(input.wolf){
       const {size,watch,local}=input.wolf
       if(seats.length>size-(watch?0:1))throw new Error('已选伙伴超过空闲席位，请减少人数或选择更大的局')
       const members=seats.map(s=>({...s,manual:local}))
-      r.game=newGame(size,members,watch?null:{...seats[0],id:'human',name:r.user,avatar:r.avatar})
+      r.game=newGame(size,members,watch?null:human)
     }
     this.update(r);void this.open(r.id)
     return r
   }
   add(r:Room,from:Seat|'user'|'system',text:string,label?:string,model?:string){
-    const who=typeof from==='string'?{name:from===SYM?'房间':r.user,id:from,avatar:r.avatar}:from
-    const l:Line={id:uid(),from:who.id,name:who.name,avatar:who.avatar,at:Date.now(),text,label,model,day:r.world?.day}
+    const who=typeof from==='string'?{name:from===SYM?'房间':r.user,id:from,avatar:r.avatar,color:r.color}:from
+    const l:Line={id:uid(),from:who.id,name:who.name,avatar:who.avatar,color:who.color,at:Date.now(),text,label,model,day:r.world?.day}
     r.lines.push(l)
     return l
   }
   begin(r:Room,what:string){
+    if(this.erasing.has(r.id))throw new Error('正在删除房间')
     if(this.jobs.has(r.id))throw new Error('房间正在运行')
-    const job:Job={what,abort:new AbortController(),stream:'',name:'',avatar:0,canStop:true}
+    const job:Job={what,room:r.id,abort:new AbortController(),stream:'',name:'',avatar:0,canStop:true}
     this.errors.delete(r.id);this.jobs.set(r.id,job);this.refresh();return job
   }
   finish(r:Room,job:Job,e?:unknown){
@@ -198,8 +228,8 @@ class Desk{
       gameRoom.calls=(gameRoom.calls??0)+1
       this.update(gameRoom,false)
     }
-    if(display){job.name=actor.name;job.avatar=actor.avatar;job.stream='';this.refresh()}
-    const reply=await rpc<string>('ask',{config:cfg,prompt},job.abort.signal,stream&&display?d=>{
+    if(display){job.name=actor.name;job.avatar=actor.avatar;job.color=actor.color;job.stream='';this.refresh()}
+    const reply=await rpc<string>('ask',{config:cfg,prompt,room:job.room},job.abort.signal,stream&&display?d=>{
       job.stream+=d;this.refresh()
     }:undefined)
     job.abort.signal.throwIfAborted()
@@ -318,6 +348,23 @@ class Desk{
       this.finish(r,job)
     }catch(e){this.finish(r,job,e)}
   }
+  async simultaneous(r:Room,job:Job,actors:number[],act:(n:number)=>Promise<void>){
+    job.name='';job.stream='';this.refresh()
+    const results=await Promise.allSettled(actors.map(act))
+    job.abort.signal.throwIfAborted()
+    const failed=results.find(x=>x.status==='rejected')
+    if(failed?.status==='rejected')throw failed.reason
+  }
+  vote(r:Room,pick:number){
+    const g=r.party!
+    if(g.type!=='under'||!g.me||!voting(g))return
+    const round=g.round
+    try{
+      advance(g,{pick},g.me)
+      this.update(r)
+      if(!this.jobs.has(r.id)&&!g.result&&!voting(g)&&(r.continuous||round===g.round))this.safe(this.playParty(r,true))
+    }catch(e){this.error(e)}
+  }
   async playParty(r:Room,auto:boolean,human?:PartyMove){
     const g=r.party!
     const job=this.begin(r,'游戏进行中')
@@ -330,22 +377,77 @@ class Desk{
         this.update(r)
       }
       let turns=0
-      while(!g.result&&speaker(g)!==g.me&&(r.continuous||g.round===round)){
+      while(!g.result&&(r.continuous||g.round===round)){
         if(turns&&(!auto||!r.continuous&&turns>=50))break
+        if(g.type==='under'&&voting(g)){
+          job.what=partyPhases[g.phase]
+          const actors=g.queue.filter(n=>n!==g.me)
+          await this.simultaneous(r,job,actors,async n=>{
+            const {reply}=await this.ask(person(g,n).seat,partyPrompt(g,n),job,false,false,r)
+            job.abort.signal.throwIfAborted()
+            advance(g,parseParty(g,reply,n),n)
+            this.update(r)
+          })
+          if(voting(g))break // All outstanding ballots now belong to the player.
+          turns++
+          continue
+        }
+        if(speaker(g)===g.me)break
         const p=person(g,speaker(g))
         job.name=p.seat.name;job.avatar=p.seat.avatar;job.what=partyPhases[g.phase]
         this.refresh()
         const {reply}=await this.ask(p.seat,partyPrompt(g),job,false,false,r)
         job.abort.signal.throwIfAborted()
         advance(g,parseParty(g,reply));turns++;this.update(r)
-        if(auto&&(r.continuous||g.round===round)&&!g.result){await nap(330);job.abort.signal.throwIfAborted()}
+        if(auto&&!voting(g)&&(r.continuous||g.round===round)&&!g.result){await nap(240);job.abort.signal.throwIfAborted()}
       }
       this.finish(r,job)
     }catch(e){this.finish(r,job,e)}
   }
+  mysteryInput(r:Room,action:'question'|'answer'|'vote'|'begin',value:string|number=''){
+    const g=r.mystery!
+    const phase=g.phase
+    try{
+      if(action==='question')askQuestion(g,String(value))
+      else if(action==='begin')beginBallot(g)
+      else{
+        if(!myTurn(g))throw new Error('这一轮你已提交')
+        if(action==='answer')replyToQuestion(g,g.me,String(value))
+        else cast(g,g.me,Number(value))
+      }
+      r.draft=''
+      this.update(r)
+      if(phase!==g.phase&&!this.jobs.has(r.id)&&computerTurns(g).length)this.safe(this.playMystery(r))
+    }catch(e){this.error(e)}
+  }
+  async playMystery(r:Room){
+    const g=r.mystery!
+    const job=this.begin(r,'匿名作答')
+    try{
+      while(computerTurns(g).length){
+        const phase=g.phase
+        job.what=phase==='vote'?'同时交票':'匿名作答'
+        await this.simultaneous(r,job,computerTurns(g),async n=>{
+          const seat=aiSeat(g,n)
+          const prompt=mysteryPrompt(g,n)
+          const {reply}=await this.ask(seat,prompt,job,false,false,r)
+          job.abort.signal.throwIfAborted()
+          submitAI(g,n,reply)
+          this.update(r)
+        })
+        if(phase===g.phase)break
+      }
+      this.finish(r,job)
+    }catch(e){
+      const reason=message(e)
+      const safe=reason.startsWith('已达到本局')||reason.startsWith('有临时会话')||reason.includes('回答中包含模型名')
+      this.finish(r,job,new Error(safe?reason:'有匿名席位未完成，请检查连接或重试缺席者'))
+    }
+  }
   async export(r:Room){
     const lines=['# '+r.name,'',modes[r.mode]+' · '+dateText(Date.now()),'']
-    if(r.party)for(const row of publicJournal(r.party))lines.push(row,'')
+    if(r.mystery)lines.push(...mysteryJournal(r.mystery))
+    else if(r.party)for(const row of publicJournal(r.party))lines.push(row,'')
     else if(r.game) for(const event of visible(r.game)){
       lines.push('**'+(event.who?player(r.game,event.who).seat.name:event.label)+'**　'+event.text,'')
     }

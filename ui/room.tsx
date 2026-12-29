@@ -5,6 +5,8 @@ import {bindLabel,modelSeat,modes,strategyNames} from './types.ts'
 import {desk} from './desk.ts'
 import {clock,dateText,uid} from './bridge.ts'
 import {Avatar,Avatars,CopyButton,Field,IconButton,Markdown,Modal,ModeIcon,Select,Confirm,Segmented} from './widgets.tsx'
+import {PersonalCard} from './person.tsx'
+import {MysteryRoom} from './mysteryroom.tsx'
 import {SeatEditor,buttons} from './connections.tsx'
 import {Setup,StrategyFields} from './lobby.tsx'
 import {WolfRoom} from './wolfroom.tsx'
@@ -16,6 +18,7 @@ import {bookmark,quote} from './threads.ts'
 export function EditorInRoom({r,seat,close}:{r:Room;seat:Seat;close:()=>void}){
   return <SeatEditor value={seat} scope="房间伙伴" room={r} close={close} onSave={next=>{
     r.seats=r.seats.map(x=>x.id===seat.id?next:x)
+    r.lines=r.lines.map(l=>l.from===seat.id?{...l,avatar:next.avatar,color:next.color}:l)
     for(const p of (r.game??r.party)?.players??[])if(p.seat.id===seat.id)p.seat=next
     desk.update(r)
   }}/>
@@ -33,26 +36,26 @@ export function RoomControls({r,close}:{r:Room;close:()=>void}){
   const available=[...desk.lib.cards,...desk.lib.configs.map(modelSeat)].filter(s=>!r.seats.some(x=>x.id===s.id||x.name===s.name))
   const table=r.game??r.party
   const members=table?table.players.filter(p=>p.n!==table.me).map(p=>p.seat):r.seats
-  return <Modal title="房间设置" close={close} footer={<><IconButton className="red mr-auto" label="移除房间" disabled={saving} onClick={()=>confirm(true)}><Trash2 size={17}/></IconButton>{buttons(close,save)}</>}>
+  return <Modal title="房间设置" close={close} footer={<><IconButton className="red mr-auto" label="删除房间" disabled={saving} onClick={()=>confirm(true)}><Trash2 size={17}/></IconButton>{buttons(close,save)}</>}>
     <Field label="房间名称"><input aria-label="房间名称" value={name} maxLength={45} onChange={e=>rename(e.target.value)}/></Field>
     {isTalk&&<StrategyFields value={strategy} limit={limit} change={(s,n)=>{style(s);cap(n)}}/>}
     {isTalk&&<Field label="房间约定"><textarea rows={3} value={ctx} maxLength={4000} onChange={e=>context(e.target.value)}/></Field>}
-    <Field label="伙伴与模型" optional={isTalk&&<IconButton label="邀请伙伴" disabled={saving||r.seats.length>=12} onClick={()=>add(true)}><Plus size={16}/></IconButton>}>
+    {!r.mystery&&<Field label="伙伴与模型" optional={isTalk&&<IconButton label="邀请伙伴" disabled={saving||r.seats.length>=12} onClick={()=>add(true)}><Plus size={16}/></IconButton>}>
       <div className="groupbox">
         {members.map(s=><div className="row members" key={s.id}>
-          <button className="row personline grow" disabled={saving||s.manual} onClick={()=>show(s)}><Avatar n={s.avatar} size={28}/><span className="grow clip">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><ChevronRight size={14}/></button>
+          <button className="row personline grow" disabled={saving||s.manual} onClick={()=>show(s)}><Avatar n={s.avatar} color={s.color} size={28}/><span className="grow clip">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><ChevronRight size={14}/></button>
           {isTalk&&r.seats.length>1&&<IconButton label={'移出 '+s.name} disabled={saving} onClick={()=>{r.seats=r.seats.filter(x=>x.id!==s.id);r.pending=undefined;desk.update(r)}}><X size={13}/></IconButton>}
         </div>)}
       </div>
-    </Field>
+    </Field>}
     <div className="row"><button className="btn mini" onClick={()=>{r.pinned=!r.pinned;desk.update(r)}}><Pin size={14}/>{r.pinned?'取消置顶':'置顶'}</button>
       <button className="btn mini" onClick={()=>desk.safe(desk.export(r))}><Download size={14}/>导出记录</button></div>
     {edit&&<EditorInRoom r={r} seat={edit} close={()=>show(null)}/>}
     {more&&<Modal title="邀请伙伴" close={()=>add(false)} width={410}>
       {!available.length&&<span className="sub">没有可邀请的伙伴</span>}
-      {available.map(s=><button className="choice" key={s.id} onClick={()=>{r.seats.push({...s});desk.update(r);add(false)}}><Avatar n={s.avatar}/><span className="grow">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><Plus size={14}/></button>)}
+      {available.map(s=><button className="choice" key={s.id} onClick={()=>{r.seats.push({...s});desk.update(r);add(false)}}><Avatar n={s.avatar} color={s.color}/><span className="grow">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><Plus size={14}/></button>)}
     </Modal>}
-    {remove&&<Confirm title="从列表中移除房间？" detail="记录将移入本地归档。" ok="移除" danger close={()=>confirm(false)} submit={()=>desk.safe(desk.remove(r.id))}/>}
+    {remove&&<Confirm title="永久删除房间？" detail={'「'+r.name+'」的消息、草稿、记忆、进度和本地备份都将删除，无法恢复。'} ok="永久删除" danger close={()=>confirm(false)} submit={()=>desk.safe(desk.remove(r.id))}/>}
   </Modal>
 }
 export function RoomError({r,action,label='重试'}:{r:Room;action?:()=>void;label?:string}){
@@ -68,7 +71,7 @@ export const Bubble=memo(function Bubble({line,r,keep,saved,onQuote}:{line:Line;
   }
   const user=line.from==='user'
   return <div className={'bubble-row'+(user?' self':'')}>
-    {!user&&<Avatar n={line.avatar} size={38} soft/>}
+    <Avatar n={line.avatar} color={line.color} size={38} soft/>
     <div className="message-block">
       <div className="message-head"><b>{line.name}</b>
         {line.label&&<span className="small-label">{line.label}</span>}
@@ -128,7 +131,7 @@ export function Transcript({r,empty,onRemember,onQuote}:{r:Room;empty?:React.Rea
         })}
         {end!==null&&<button className="inline neutral history-page" onClick={()=>{page(end+120>=r.lines.length?null:end+120);requestAnimationFrame(()=>{if(scroll.list.current)scroll.list.current.scrollTop=0})}}>较新消息<ArrowDown size={13}/></button>}
         {end===null&&job&&<div className="bubble-row pending">
-          {job.name?<Avatar n={job.avatar} size={38} soft/>:<LoaderCircle size={20} className="spin"/>}
+          {job.name?<Avatar n={job.avatar} color={job.color} size={38} soft/>:<LoaderCircle size={20} className="spin"/>}
           <div className="message-block"><div className="message-head"><b>{job.name||job.what}</b>{job.name&&<span>{job.what}</span>}<span className="dots"><i/><i/><i/></span></div>
             {job.stream&&<div className="raw">{job.stream.split('[[')[0]}</div>}</div>
         </div>}
@@ -179,7 +182,7 @@ function Notes({r,close,initial}:{r:Room;close:()=>void;initial?:Line}){
       </div>
     </>}
     {tab==='roles'&&<>
-      <div className="roster">{r.seats.map(s=><button className={pick===s.id?'selected':''} key={s.id} onClick={()=>person(s.id)}><Avatar n={s.avatar} size={26}/>{s.name}</button>)}</div>
+      <div className="roster">{r.seats.map(s=><button className={pick===s.id?'selected':''} key={s.id} onClick={()=>person(s.id)}><Avatar n={s.avatar} color={s.color} size={26}/>{s.name}</button>)}</div>
       <Field label="在这个世界的身份"><input maxLength={120} placeholder={r.seats.find(s=>s.id===pick)?.job} value={world.roles[pick]??''} onChange={e=>set({...world,roles:{...world.roles,[pick]:e.target.value}})}/></Field>
       <Field label="和其他人的关系"><textarea rows={5} maxLength={1800} placeholder="刚刚认识" value={world.bonds[pick]??''} onChange={e=>set({...world,bonds:{...world.bonds,[pick]:e.target.value}})}/></Field>
     </>}
@@ -239,7 +242,7 @@ function Talk({r,side,settings}:{r:Room;side:boolean;settings:()=>void}){
             <IconButton label={job?'插话':'发送'} className="send" disabled={!draft.trim()} onClick={send}><ArrowUp size={20} strokeWidth={2.4}/></IconButton>
           </div>
           {menu&&<><button className="catch" aria-label="收起点名" onClick={()=>mention(false)}/><div className="menu mention">
-            {r.seats.map(s=><button key={s.id} onClick={()=>at(s.name)}><Avatar n={s.avatar} size={24}/>{s.name}</button>)}
+            {r.seats.map(s=><button key={s.id} onClick={()=>at(s.name)}><Avatar n={s.avatar} color={s.color} size={24}/>{s.name}</button>)}
             <button onClick={()=>at('全体')}><UsersRound size={17}/>全体</button></div></>}
         </div>
       </div></div>
@@ -247,7 +250,7 @@ function Talk({r,side,settings}:{r:Room;side:boolean;settings:()=>void}){
     {side&&<aside className="panel scroll">
       <h3>伙伴 <IconButton label="管理伙伴" onClick={settings}><Settings2 size={15}/></IconButton></h3>
       {r.seats.map(s=><div className="member-action" key={s.id}>
-        <button className="row member" onClick={()=>show(s)} disabled={!!job}><Avatar n={s.avatar} size={33} soft/><span className="col grow"><strong className="clip">{s.name}</strong><small className="sub clip">{bindLabel(s,desk.lib.configs)}</small></span></button>
+        <button className="row member" onClick={()=>show(s)} disabled={!!job}><Avatar n={s.avatar} color={s.color} size={33} soft/><span className="col grow"><strong className="clip">{s.name}</strong><small className="sub clip">{bindLabel(s,desk.lib.configs)}</small></span></button>
         {job?.name===s.name?<LoaderCircle size={14} className="spin"/>:<IconButton label={'请'+s.name+'接话'} disabled={!!job} onClick={()=>desk.safe(desk.send(r,'',[s]))}><MessageCirclePlus size={15}/></IconButton>}
       </div>)}
       {w&&<><div className="divider"/><h3>世界记忆<IconButton label="编辑世界记忆" disabled={!!job} onClick={()=>openNotes(true)}><BookOpen size={15}/></IconButton></h3>
@@ -277,10 +280,11 @@ export function RoomView({r}:{r:Room}){
   return <div className="room">
     <div className="room-top">
       <span className="room-symbol"><ModeIcon mode={r.mode} size={19}/></span>
-      <button className="col room-name" onClick={()=>show(true)}><strong className="clip">{r.name}</strong><span className="sub">{modes[r.mode]} · {r.game?r.game.size+' 人局':r.seats.length+' 位伙伴'}</span></button>
+      <button className="col room-name" onClick={()=>show(true)}><strong className="clip">{r.name}</strong><span className="sub">{modes[r.mode]} · {r.mystery?r.mystery.labels.length?r.mystery.labels.length+' 款模型':r.mystery.players.length+' 人局':r.game?r.game.size+' 人局':r.seats.length+' 位伙伴'}</span></button>
       <div className="grow"/>
-      {!talk&&!r.game?.winner&&!r.party?.result&&<Pace r={r}/>}
-      {(r.game?.winner||r.party?.result)&&<button className="btn mini" onClick={()=>setup(true)}><RefreshCw size={14}/>再来一局</button>}
+      <PersonalCard r={r}/>
+      {!talk&&!r.game?.winner&&!r.party?.result&&!r.mystery?.result&&<Pace r={r}/>}
+      {(r.game?.winner||r.party?.result||r.mystery?.result)&&<button className="btn mini" onClick={()=>setup(true)}><RefreshCw size={14}/>再来一局</button>}
       {talk&&<IconButton label="查找消息" onClick={()=>search(true)}><Search size={17}/></IconButton>}
       {talk&&<IconButton label="存档与回溯" disabled={desk.jobs.has(r.id)} onClick={()=>openTimeline(true)}><History size={17}/></IconButton>}
       {talk&&<IconButton label="用此队伍新建房间" onClick={()=>setup(true)}><MessageSquarePlus size={17}/></IconButton>}
@@ -288,7 +292,7 @@ export function RoomView({r}:{r:Room}){
       {!talk&&<IconButton label="导出记录" onClick={()=>desk.safe(desk.export(r))}><Download size={17}/></IconButton>}
       <IconButton label="房间设置" onClick={()=>show(true)}><Ellipsis size={20}/></IconButton>
     </div>
-    {talk?<Talk r={r} side={side} settings={()=>show(true)}/>:r.party?<PartyRoom r={r}/>:<WolfRoom r={r}/>}
+    {talk?<Talk r={r} side={side} settings={()=>show(true)}/>:r.mystery?<MysteryRoom r={r}/>:r.party?<PartyRoom r={r}/>:<WolfRoom r={r}/>}
     {timeline&&<Timeline r={r} close={()=>openTimeline(false)}/>}
     {find&&<SearchLine r={r} close={()=>search(false)}/>}
     {options&&<RoomControls r={r} close={()=>show(false)}/>}

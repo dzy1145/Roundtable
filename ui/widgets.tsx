@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,memo} from 'react'
 import type {ReactNode,ButtonHTMLAttributes,CSSProperties} from 'react'
-import {X,Fingerprint,Soup,MessagesSquare,Moon,House,ChevronDown,Check,Copy,Plus,Search,ChevronRight,ChevronLeft} from 'lucide-react'
+import {X,ScanFace,Boxes,Fingerprint,Soup,MessagesSquare,Moon,House,ChevronDown,Check,Copy,Plus,Search,ChevronRight,ChevronLeft} from 'lucide-react'
 import {marked} from 'marked'
 import DOMPurify from 'dompurify'
 import type {Mode,Seat} from './types.ts'
@@ -23,9 +23,20 @@ const shapes=[
   <><circle cx="32" cy="32" r="25"/><path d="M13 24Q30 12 49 20" fill="none" stroke={gray} strokeWidth="4" strokeLinecap="round"/></>
 ]
 const eyes=[[32,34],[32,39],[43,37],[31,31],[35,34],[31,32],[33,36],[33,39],[32,32],[33,32],[32,35],[32,34]]
-export function Avatar({n=0,size=38,soft=false}:{n?:number;size?:number;soft?:boolean}){
+const colors=[
+  ['墨色',''],['雾蓝','#5373ac'],['海蓝','#287b9a'],['松绿','#368479'],['苔绿','#708449'],['琥珀','#b48236'],
+  ['赤陶','#bc664a'],['珊瑚','#c45660'],['蔷薇','#af5b85'],['藤紫','#8765ac'],['靛青','#656cc0'],['岩灰','#687687']
+]
+function avatarStyle(color?:string):CSSProperties{
+  if(!color||!/^#[0-9a-f]{6}$/i.test(color))return {}
+  const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4))
+  const dark=r*.2126+g*.7152+b*.0722<.22
+  const edge=dark?'#fff':'#17202b'
+  return {'--face':color,'--paper':edge,'--geo':'color-mix(in srgb, '+color+' 55%, '+edge+')','--slate':'color-mix(in srgb, '+color+' 78%, '+edge+')'} as CSSProperties
+}
+export function Avatar({n=0,size=38,soft=false,color}:{n?:number;size?:number;soft?:boolean;color?:string}){
   const i=Math.abs(n)%shapes.length,[x,y]=eyes[i],gap=i===2?4.4:6.7
-  return <span className={'avatar'+(soft?' soft':'')} style={{width:size,height:size}}>
+  return <span className={'avatar'+(soft?' soft':'')+(color?' colored':'')} style={{width:size,height:size,...avatarStyle(color)}}>
     <svg viewBox="0 0 64 64" fill={ink} aria-hidden="true">{shapes[i]}
       <g transform={'translate('+x+' '+y+')'} fill={paper}>
         <ellipse cx={-gap} cy={0} rx={i===2?1.9:2.5} ry={i%3===0?4:3.3}/>
@@ -36,10 +47,10 @@ export function Avatar({n=0,size=38,soft=false}:{n?:number;size?:number;soft?:bo
   </span>
 }
 export function Avatars({seats,max=5,size=32}:{seats:Seat[];max?:number;size?:number}){
-  return <span className="stack" style={{'--size':size+'px'} as CSSProperties}>{seats.slice(0,max).map(s=><span key={s.id} title={s.name}><Avatar n={s.avatar} size={size}/></span>)}{seats.length>max&&<span>+{seats.length-max}</span>}</span>
+  return <span className="stack" style={{'--size':size+'px'} as CSSProperties}>{seats.slice(0,max).map(s=><span key={s.id} title={s.name}><Avatar n={s.avatar} color={s.color} size={size}/></span>)}{seats.length>max&&<span>+{seats.length-max}</span>}</span>
 }
 export function ModeIcon({mode,size=17}:{mode:Mode;size?:number}){
-  const Icon={talk:MessagesSquare,life:House,wolf:Moon,under:Fingerprint,soup:Soup}[mode]
+  const Icon={talk:MessagesSquare,life:House,wolf:Moon,under:Fingerprint,soup:Soup,identity:ScanFace,models:Boxes}[mode]
   return <Icon size={size}/>
 }
 export function IconButton({label,className,children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{label:string}){
@@ -79,8 +90,15 @@ export function Modal({children,title,close,footer,width=530,back,extra,classNam
 export function Confirm({title,detail,ok,close,submit,danger=false}:{title:string;detail:ReactNode;ok:string;close:()=>void;submit:()=>void;danger?:boolean}){
   return <Modal title={title} close={close} width={425} footer={<><button className="btn" onClick={close}>取消</button><button className={'btn '+(danger?'danger':'primary')} onClick={submit}>{ok}</button></>}><div className="confirmtext">{detail}</div></Modal>
 }
-export function AvatarPick({value,set}:{value:number;set:(v:number)=>void}){
-  return <div className="avatar-choices">{shapes.map((_,n)=><button className={value===n?'chosen':''} key={n} type="button" aria-label={'头像 '+(n+1)} aria-pressed={value===n} onClick={()=>set(n)}><Avatar n={n} size={33}/></button>)}</div>
+export function AvatarPick({value,set,color,tint}:{value:number;set:(v:number)=>void;color?:string;tint:(v?:string)=>void}){
+  const custom=color&&!colors.some(([,v])=>color===v)
+  return <div className="avatar-options">
+    <div className="avatar-choices">{shapes.map((_,n)=><button className={value===n?'chosen':''} key={n} type="button" aria-label={'头像 '+(n+1)} aria-pressed={value===n} onClick={()=>set(n)}><Avatar n={n} color={color} size={33}/></button>)}</div>
+    <div className="color-choices" role="group" aria-label="头像颜色">
+      {colors.map(([name,v])=><button key={name} aria-pressed={v===(color||'')} title={name} aria-label={name} type="button" onClick={()=>tint(v||undefined)}><i style={{background:v||'var(--ink)'}}/></button>)}
+      <label title="自定义颜色" className={custom?'custom selected':'custom'}><i style={custom?{background:color}:undefined}/><input aria-label="自定义颜色" type="color" value={color||'#5373ac'} onChange={e=>tint(e.target.value)}/></label>
+    </div>
+  </div>
 }
 export function Choice({chosen,title,subtitle,icon,click}:{chosen?:boolean;title:string;subtitle?:string;icon:ReactNode;click:()=>void}){
   return <button className={'choice'+(chosen?' chosen':'')} type="button" onClick={click}>{icon}<span className="col grow"><strong>{title}</strong>{subtitle&&<span className="sub">{subtitle}</span>}</span>{chosen?<Check size={17}/>:<ChevronRight size={16}/>}</button>

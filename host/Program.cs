@@ -29,7 +29,10 @@ internal static class Program
             return 0;
         }
         var app = new Application();
-        return app.Run(new Shell(smoke));
+        var shell=new Shell(smoke);
+        var result=app.Run(shell);
+        if(smoke)shell.CleanTestProfile();
+        return result;
     }
     [DllImport("user32.dll")]static extern bool ShowWindow(IntPtr hwnd,int command);
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -43,11 +46,40 @@ internal sealed class Shell : Window
     readonly Api api;
     readonly bool smoke;
     readonly Dictionary<string,CancellationTokenSource> active=[];
+    readonly Dictionary<string,string> roomCalls=[];
     readonly CancellationTokenSource lifetime=new();
     int exitCode = 0;
     bool closing, signingIn, flushing;
     int inferences;
     long flushId;
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+
+    internal void CleanTestProfile()
+    {
+        if(!smoke||Path.GetDirectoryName(store.Root)!=Path.TrimEndingDirectorySeparator(Path.GetTempPath())||
+            !Regex.IsMatch(Path.GetFileName(store.Root),@"\ARoundtable-check-[a-f0-9]{32}\z"))return;
+        for(int i=0;i<24&&Directory.Exists(store.Root);i++)
+        {
+            try{
+                if(File.GetAttributes(store.Root).HasFlag(FileAttributes.ReparsePoint))return;
+                Directory.Delete(store.Root,true);
+            }catch(Exception e)when(e is IOException or UnauthorizedAccessException){Thread.Sleep(180);}
+        }
+    }
+    void ConfigureCorners()
+    {
+        var chrome=WindowChrome.GetWindowChrome(this);
+        if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000))return;
+        // A custom region would disable DWM rounding. Leave a narrow glass frame
+        // on Windows 11 so the compositor handles snapping, zoom and DPI changes.
+        int round=2;
+        if(DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,33,ref round,sizeof(int))==0)
+            chrome.GlassFrameThickness=new Thickness(1);
+    }
     public Shell(bool test)
     {
         smoke=test;
@@ -64,7 +96,8 @@ internal sealed class Shell : Window
         WindowStyle=WindowStyle.None;
         ResizeMode=ResizeMode.CanResize;
         WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0, ResizeBorderThickness=new Thickness(6),
-            CornerRadius=new CornerRadius(0), GlassFrameThickness=new Thickness(0), UseAeroCaptionButtons=false});
+            CornerRadius=new CornerRadius(12), GlassFrameThickness=new Thickness(0), UseAeroCaptionButtons=false});
+        SourceInitialized+=(_,_)=>ConfigureCorners();
         web.DefaultBackgroundColor=System.Drawing.Color.White;
         Content=web;
         if(smoke){ ShowActivated=false;ShowInTaskbar=false;Opacity=0; }
@@ -72,6 +105,7 @@ internal sealed class Shell : Window
         StateChanged+=(_,_)=>{ BorderThickness=WindowState==WindowState.Maximized?new Thickness(7):new Thickness(0); Push(new {evt="max",value=WindowState==WindowState.Maximized}); };
         Closed+=(_,_)=>{ lifetime.Cancel(); web.Dispose(); Application.Current.Shutdown(exitCode); };
         Closing+=async (_,e)=>{
+            if(closing&&inferences>0){e.Cancel=true;return;}
             if (closing || smoke || web.CoreWebView2==null) return;
             e.Cancel=true;
             if(flushing)return;
@@ -83,12 +117,16 @@ internal sealed class Shell : Window
             if(IsLoaded && flushing && cycle==flushId)CompleteClose(false);
         };
     }
-    void CompleteClose(bool saved)
+    async void CompleteClose(bool saved)
     {
         if(!flushing||closing)return;
         flushing=false;
         if(!saved && MessageBox.Show(this,"部分记录还没有保存。仍要退出？","同桌",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
         closing=true;
+        // Allow canceled CLI processes to finish their independent cleanup
+        // before the last window shuts down the dispatcher.
+        foreach(var job in active.Values.ToArray())job.Cancel();
+        while(inferences>0)await Task.Delay(60);
         Close();
     }
     async void Ready(object sender,RoutedEventArgs args)
@@ -96,7 +134,9 @@ internal sealed class Shell : Window
         try
         {
             var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(store.Root,"WebView"));
-            await web.EnsureCoreWebView2Async(env);
+            var options=env.CreateCoreWebView2ControllerOptions();
+            options.IsInPrivateModeEnabled=true;
+            await web.EnsureCoreWebView2Async(env,options);
             var core=web.CoreWebView2;
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreDefaultContextMenusEnabled=false;
@@ -167,14 +207,14 @@ internal sealed class Shell : Window
             {
                 if(!active.TryAdd(id,task))throw new UserError("请求编号重复");
                 task.CancelAfter(TimeSpan.FromSeconds(method=="models"?35:600));
-                if(method=="ask")inferences++;
+                if(method=="ask"){inferences++;roomCalls[id]=x.Str("room");}
             }
             try
             {
                 object? result=await Handle(method,id,x,task.Token);
                 Push(new{id,ok=true,result});
             }
-            finally { if(method=="ask")inferences--; active.Remove(id); }
+            finally { if(method=="ask"){inferences--;roomCalls.Remove(id);} active.Remove(id); }
         }
         catch(Exception ex)
         {
@@ -211,9 +251,16 @@ internal sealed class Shell : Window
             case "copy":Clipboard.SetText(x.Str("text"));break;
             case "load":return store.Load(x.Str("key"));
             case "save":store.Save(x.Str("key"),x.GetProperty("value"));break;
-            case "trash":store.Trash(x.Str("key"));break;
+            case "settleRoom":
+                // A canceled call still owns its workspace while the CLI cleans up.
+                var room=x.Str("room");
+                while(roomCalls.ContainsValue(room))await Task.Delay(80,ct);
+                break;
+            case "eraseRoom":store.EraseRoom(x.Str("key"),x.GetProperty("library"));break;
             case "key":store.SetKey(x.Str("key"),Api.Address(x.Str("base")),x.Str("value"));break;
-            case "clients":return await Task.Run(()=>Clients.Status(ct),ct);
+            case "clients":
+                await Task.Run(TurnScope.Recover);
+                return await Task.Run(()=>Clients.Status(ct),ct);
             case "login":
                 if(signingIn)throw new UserError("已有登录窗口");
                 signingIn=true;
@@ -244,6 +291,18 @@ internal sealed class Shell : Window
         try
         {
             await Task.Delay(250);
+            var chrome=WindowChrome.GetWindowChrome(this);
+            if(chrome.CornerRadius.TopLeft<8)throw new UserError("备用窗口圆角未启用");
+            if(OperatingSystem.IsWindowsVersionAtLeast(10,0,22000)&&
+               DwmGetWindowAttribute(new WindowInteropHelper(this).Handle,33,out var setting,sizeof(int))==0&&setting!=2)
+                throw new UserError("系统窗口圆角未启用");
+            WindowState=WindowState.Maximized;
+            await Task.Delay(80,lifetime.Token);
+            if(WindowState!=WindowState.Maximized||BorderThickness.Top<=0)throw new UserError("最大化布局错误");
+            WindowState=WindowState.Normal;
+            await Task.Delay(80,lifetime.Token);
+            if(WindowState!=WindowState.Normal||BorderThickness.Top!=0)throw new UserError("还原布局错误");
+            Console.WriteLine("PASS native window corners and restore");
             var status=await web.CoreWebView2.ExecuteScriptAsync("document.querySelector('main')?.innerText.includes('伙伴大厅') && document.querySelectorAll('[data-seat]').length>=6");
             if(status!="true") {Fail("大厅未加载");return;}
             await Checks.LocalServer(async addr=>{
@@ -285,6 +344,21 @@ internal sealed class Shell : Window
                     var room=db.GetProperty("rooms")[0].Str("id");
                     var lines=JsonSerializer.SerializeToElement(store.Load("room-"+room)).GetProperty("lines");
                     if(lines.GetArrayLength()!=2||lines[1].Str("text")!="你好")throw new UserError("消息未保存");
+                    await web.CoreWebView2.ExecuteScriptAsync("""
+                    (async()=>{
+                      for(const name of ['房间设置','删除房间','永久删除']){
+                        const button=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===name||b.textContent.trim()===name)
+                        if(!button)throw Error(name)
+                        button.click()
+                        await new Promise(resolve=>setTimeout(resolve,80))
+                      }
+                    })().catch(e=>window.testIssue=e.message)
+                    """);
+                    for(int i=0;i<45&&store.Load("room-"+room)!=null;i++)await Task.Delay(80,timer.Token);
+                    if(store.Load("room-"+room)!=null||Directory.Exists(Path.Combine(store.Root,"Archive"))||
+                        JsonSerializer.SerializeToElement(store.Load("library")).GetProperty("rooms").GetArrayLength()!=0)
+                        throw new UserError("永久删除未完成");
+                    Console.WriteLine("PASS permanent room removal through WebView2");
                     return value.Trim();
                 }
                 throw new UserError("连接检查超时");

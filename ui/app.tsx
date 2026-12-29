@@ -48,7 +48,7 @@ function Sidebar({search}:{search:()=>void}){
       {!l.rooms.length&&!small&&<div className="history-empty">还没有房间</div>}
     </div>
     {desk.unsaved.size>0&&<button className="errorText" onClick={desk.retrySave}>{small?'重试':'保存失败 · 重试'}</button>}
-    <button className={'account nav-link'+(desk.page==='settings'?' selected':'')} title="偏好设置" aria-label="偏好设置" onClick={()=>desk.setPage('settings')}><Avatar n={l.avatar} size={32} soft/>{!small&&<><b className="grow clip">{l.user}</b><Settings2 size={16}/></>}</button>
+    <button className={'account nav-link'+(desk.page==='settings'?' selected':'')} title="偏好设置" aria-label="偏好设置" onClick={()=>desk.setPage('settings')}><Avatar n={l.avatar} color={l.color} size={32} soft/>{!small&&<><b className="grow clip">{l.user==='我'?'我的资料':l.user}</b><Settings2 size={16}/></>}</button>
   </aside>
 }
 function FindRoom({close}:{close:()=>void}){
@@ -63,16 +63,16 @@ function FindRoom({close}:{close:()=>void}){
 }
 function Preferences(){
   const l=desk.lib
-  const [name,setName]=useState(l.user),[avatar,choose]=useState(l.avatar)
-  const save=()=>{l.user=name.trim()||'我';l.avatar=avatar;desk.saveLib();desk.notify('已保存')}
+  const [name,setName]=useState(l.user),[avatar,choose]=useState(l.avatar),[color,tint]=useState(l.color)
+  const save=()=>{l.user=name.trim()||'我';l.avatar=avatar;l.color=color;desk.saveLib();desk.notify('已保存')}
   return <div className="scroll page"><div className="narrow">
     <div className="page-title"><h1>偏好设置</h1></div>
     <section className="list-section">
       <h3><UsersRound/>我的资料</h3>
       <div className="groupbox pref-box">
-        <div className="row"><Avatar n={avatar} size={50} soft/><input aria-label="昵称" value={name} onChange={e=>setName(e.target.value)} maxLength={20} placeholder="昵称"/>
-          <button className="btn primary" onClick={save} disabled={!name.trim()||l.user===name.trim()&&avatar===l.avatar}><Check size={15}/>保存</button></div>
-        <AvatarPick value={avatar} set={choose}/>
+        <div className="row"><Avatar n={avatar} color={color} size={50} soft/><input aria-label="昵称" value={name} onChange={e=>setName(e.target.value)} maxLength={20} placeholder="昵称"/>
+          <button className="btn primary" onClick={save} disabled={!name.trim()||l.user===name.trim()&&avatar===l.avatar&&color===l.color}><Check size={15}/>保存</button></div>
+        <AvatarPick value={avatar} set={choose} color={color} tint={tint}/>
       </div>
     </section>
     <section className="list-section"><h3><SlidersHorizontal/>新房间默认设置</h3>
@@ -83,7 +83,7 @@ function Preferences(){
         <Segmented items={[['light',<><Sun size={15}/>浅色</>],['dark',<><Moon size={15}/>深色</>],['system',<><Monitor size={15}/>跟随系统</>]]} value={l.theme??'light'} set={t=>{l.theme=t;desk.saveLib()}}/>
       </Field></div>
     </section>
-    <div className="version">同桌 · Roundtable 1.0.0</div>
+    <div className="version">同桌 · Roundtable 1.1.0</div>
   </div></div>
 }
 function App(){

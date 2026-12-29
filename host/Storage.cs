@@ -71,7 +71,7 @@ internal sealed class Store
     {
         if (value.ValueKind != JsonValueKind.Object) throw new UserError("记录格式无效");
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, Tools.Json);
-        if (bytes.Length > 64 * 1024 * 1024) throw new UserError("该房间超过 64 MB，请先导出归档");
+        if (bytes.Length > 64 * 1024 * 1024) throw new UserError("该房间超过 64 MB，请先导出");
         var target = Slot(id);
         if (File.Exists(target))
         {
@@ -80,12 +80,36 @@ internal sealed class Store
         }
         Tools.Atomic(target, bytes, target + ".prev");
     }
-    public void Trash(string id)
+    static bool PlainFolder(string dir) => Directory.Exists(dir) &&
+        !File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint);
+    static IEnumerable<string> Copies(string directory, string name, string suffix)
     {
-        if (!id.StartsWith("room-")) throw new UserError("只能移除房间");
-        var path = Slot(id);
-        foreach (var p in new[] {path, path + ".prev"})
-            if (File.Exists(p)) File.Move(p, Path.Combine(Tools.Folder(Path.Combine(Root, "Archive")), Path.GetFileName(p) + "." + Tools.Stamp()));
+        if(!Directory.Exists(directory))yield break;
+        if(!PlainFolder(directory))throw new UserError("记录目录指向了其他位置，已停止操作");
+        var pattern=new Regex(@"\A"+Regex.Escape(name)+suffix+@"\z",RegexOptions.IgnoreCase);
+        foreach(var file in Directory.EnumerateFiles(directory,name+"*",SearchOption.TopDirectoryOnly))
+            if(pattern.IsMatch(Path.GetFileName(file)))yield return file;
+    }
+    public void EraseRoom(string key,JsonElement library)
+    {
+        if(!key.StartsWith("room-",StringComparison.Ordinal)||!Guid.TryParseExact(key[5..],"D",out _))
+            throw new UserError("无效房间");
+        if(!library.TryGetProperty("rooms",out var rooms)||rooms.ValueKind!=JsonValueKind.Array||
+            rooms.EnumerateArray().Any(item=>item.Str("id")==key[5..])||library.TryGetProperty("recent",out _))
+            throw new UserError("房间列表未更新");
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(library,Tools.Json);
+        var target=Slot("library");
+        var name=Path.GetFileName(Slot(key));
+        const string stamp=@"\d{8}-\d{6}-\d{4}";
+        var copies=Copies(data,name,@"(?:\.prev|\.damaged-"+stamp+@"|\.[a-f0-9]{32}\.tmp)?")
+            .Concat(Copies(Path.Combine(Root,"Archive"),name,@"(?:\.prev)?\."+stamp)).ToArray();
+        // Replace both index generations with the same clean view. A fallback
+        // after a torn write must never resurrect a title or its puzzle history.
+        Tools.Atomic(target+".prev",bytes);
+        Tools.Atomic(target,bytes);
+        foreach(var other in Copies(data,"library.json",@"(?:\.damaged-"+stamp+@"|\.[a-f0-9]{32}\.tmp)").ToArray())
+            if(File.ReadAllBytes(other).AsSpan().IndexOf(Tools.Utf8.GetBytes(key[5..]))>=0)File.Delete(other);
+        foreach(var file in copies.OrderBy(x=>x==Slot(key)))File.Delete(file);
     }
     string KeyFile(string id) => Path.Combine(vault, Tools.Id(id) + ".bin");
     static byte[] Binding(string id, string address) => Tools.Utf8.GetBytes("roundtable-v1\n" + id + "\n" + address);

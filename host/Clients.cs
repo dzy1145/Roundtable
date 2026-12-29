@@ -113,18 +113,31 @@ internal static class Clients
     {
         try { if(!process.HasExited) process.Kill(entireProcessTree:true); } catch { }
     }
-    internal static async Task<Result> Run(string path, IEnumerable<string> args, string? input, string cwd, CancellationToken ct)
+    internal static async Task<Result> Run(string path, IEnumerable<string> args, string? input, string cwd, CancellationToken ct,Action<string>? observe=null)
     {
         ct.ThrowIfCancellationRequested();
         using var p = Process.Start(Start(path, args, cwd)) ?? throw new UserError("未能启动本机程序");
         using var kill = ct.Register(() => Stop(p));
         try
         {
-            var stdout = p.StandardOutput.ReadToEndAsync(ct);
-            var stderr = p.StandardError.ReadToEndAsync(ct);
+            async Task<string> ReadOutput()
+            {
+                if(observe==null)return await p.StandardOutput.ReadToEndAsync();
+                var text=new StringBuilder();
+                while(await p.StandardOutput.ReadLineAsync() is string line)
+                {
+                    observe(line.TrimStart('\uFEFF'));
+                    text.AppendLine(line);
+                }
+                return text.ToString();
+            }
+            var stdout = ReadOutput();
+            var stderr = p.StandardError.ReadToEndAsync();
             try { if (input != null) await p.StandardInput.WriteAsync(input.AsMemory(), ct); p.StandardInput.Close(); }
             catch (IOException) { }
-            await p.WaitForExitAsync(ct);
+            await p.WaitForExitAsync();
+            await Task.WhenAll(stdout,stderr);
+            ct.ThrowIfCancellationRequested();
             return new Result(p.ExitCode, (await stdout).Trim().TrimStart('\uFEFF'), (await stderr).Trim());
         }
         finally { Stop(p); }
@@ -137,7 +150,7 @@ internal static class Clients
         {
             _ = p.StandardError.ReadToEndAsync(ct);
             p.StandardInput.AutoFlush = true;
-            await p.StandardInput.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"roundtable","version":"1.0.0"}}}""");
+            await p.StandardInput.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"roundtable","version":"1.1.0"}}}""");
             while (await p.StandardOutput.ReadLineAsync(ct) is string line)
             {
                 var evt = JsonNode.Parse(line);
@@ -202,9 +215,12 @@ internal static class Clients
         return new UserError(kind+" 请求失败，退出码 "+r.Code+"。未自动重发");
     }
 
-    internal static string DshPatch(string model, string effort, string route)
+    internal static string DshPatch(string model, string effort, string route,string cwd)
     {
         var patch = new JsonArray();
+        patch.Add(new JsonObject {["id"]="session-persistence-jsonl",["config"]=new JsonObject {
+            ["root"]=Path.Combine(cwd,"sessions")
+        }});
         foreach(var id in new[]{"credentials","authorization","deepseek-account"}) patch.Add(new JsonObject {["id"]=id, ["disabled"]=false});
         var config = new JsonObject { ["provider"] = route=="api"?"deepseek-official":"deepseek-account", ["model"]=model.Length==0?"deepseek-flash":model };
         if(effort.Length>0) config["reasoningEffort"]=effort;
@@ -238,7 +254,10 @@ internal static class Clients
         if(!Regex.IsMatch(effort,@"^(|off|none|minimal|low|medium|high|xhigh|max|ultra|persistent)$") ||
            model.Length>160 || model.StartsWith('-') || model.Any(char.IsControl)) throw new UserError("模型或推理等级不合法");
         var exe=Require(kind);
-        var cwd = Tools.Folder(Path.Combine(Path.GetTempPath(),"Roundtable-turn-"+Tools.Nonce()));
+        ct.ThrowIfCancellationRequested();
+        var scope=TurnScope.Create(kind);
+        var cwd=scope.DirectoryPath;
+        var answered=false;
         var patch = Path.Combine(cwd, "model.yml");
         var input=prompt;
         List<string> args=[];
@@ -247,12 +266,13 @@ internal static class Clients
             switch(kind)
             {
                 case "dsh":
-                    File.WriteAllText(patch,DshPatch(model,effort,cfg.Str("route")),Tools.Utf8);
+                    File.WriteAllText(patch,DshPatch(model,effort,cfg.Str("route"),cwd),Tools.Utf8);
                     args.AddRange(DshArgs(exe,patch));
                     break;
                 case "codex":
                     args.AddRange(["exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","--no-subagents",
-                        "--sandbox","read-only","-c","web_search=\"disabled\"","--color","never"]);
+                        "--sandbox","read-only","-c","web_search=\"disabled\"","-c","history.persistence=\"none\"",
+                        "-c","log_dir="+JsonSerializer.Serialize(cwd),"--color","never"]);
                     foreach(var flag in new[]{"apps","computer_use","plugins","shell_tool","unified_exec","multi_agent_v2","memories"}) args.AddRange(["--disable",flag]);
                     if(model!="") args.AddRange(["--model",model]);
                     if(effort!="")args.AddRange(["-c","model_reasoning_effort=\""+effort+"\""]);
@@ -260,7 +280,7 @@ internal static class Clients
                     break;
                 case "agy":
                     var deny = new[]{"read_file","write_file","command","unsandboxed","mcp","read_url","execute_url"}.Select(s=>s+"(*)").ToArray();
-                    args.AddRange(["--no-server","--mode=plan","--sandbox","--disable-slash-commands",
+                    args.AddRange(["--no-server","--log-file",Path.Combine(cwd,"agy.log"),"--mode=plan","--sandbox","--disable-slash-commands",
                         "--settings",JsonSerializer.Serialize(new {permissions=new {deny}}),"--input-format","stream-json",
                         "--output-format","stream-json","--print-timeout","9m"]);
                     if(model!="" && effort!="") model = Regex.Replace(model, "-(none|low|medium|high|xhigh|max)$","")+"-"+effort;
@@ -269,20 +289,21 @@ internal static class Clients
                     input=JsonSerializer.Serialize(new { @event="user",message=new {content=prompt} })+"\n";
                     break;
                 case "doubao":
-                    args.AddRange(["-p","-","--permission-mode","ask_always","--output-format","text"]);
+                    args.AddRange(["-C",cwd,"-p","-","--permission-mode","ask_always","--output-format","text"]);
                     if(model!="") args.AddRange(["--model", model]);
                     if(effort!="")args.AddRange(["--effort",effort]);
                     break;
                 default: throw new UserError("未知客户端");
             }
-            var result=await Run(exe,args,input,cwd,ct);
+            var result=await Run(exe,args,input,kind=="doubao"?Path.GetTempPath():cwd,ct,kind=="agy"?scope.Observe:null);
+            answered=result.Code==0;
             if(result.Code!=0)throw Failure(kind,result);
             var answer=kind=="agy"?AgResponse(result.Output,model):result.Output;
             return !string.IsNullOrWhiteSpace(answer) ? answer : throw new UserError("模型没有返回文本");
         }
         finally
         {
-            try { if(File.Exists(patch))File.Delete(patch); Directory.Delete(cwd,false); } catch(IOException) { }
+            await scope.Finish(answered);
         }
     }
 }

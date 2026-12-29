@@ -4,7 +4,7 @@ export function quote(line:Line):Quoted{
   return {id:line.id,from:line.from,name:line.name,text:line.text.length>1600?line.text.slice(0,1600)+'…':line.text}
 }
 export function bookmark(r:Room,label:string,auto=false):Bookmark{
-  if(r.game||r.party)throw new Error('仅聊天和日常世界可存档')
+  if(r.game||r.party||r.mystery)throw new Error('仅聊天和日常世界可存档')
   const mark:Bookmark={id:crypto.randomUUID(),label,when:Date.now(),auto,end:r.lines.length,last:r.lines.at(-1)?.id,
     seats:structuredClone(r.seats),world:structuredClone(r.world),context:r.context,strategy:r.strategy,limit:r.limit}
   const list=r.bookmarks??=[]
@@ -17,8 +17,8 @@ export function bookmark(r:Room,label:string,auto=false):Bookmark{
 }
 export function forkRoom(r:Room,b:Bookmark,name?:string):Room{
   if(!r.bookmarks?.some(m=>m.id===b.id)||r.lines[b.end-1]?.id!==b.last)throw new Error('这段记录已变动，无法回溯')
-  const {mode,user,avatar}=r
-  return {id:crypto.randomUUID(),name:name?.trim()||(r.name.slice(0,26)+' · '+b.label.slice(0,16)),mode,user,avatar,at:Date.now(),
+  const {mode,user,avatar,color}=r
+  return {id:crypto.randomUUID(),name:name?.trim()||(r.name.slice(0,26)+' · '+b.label.slice(0,16)),mode,user,avatar,color,persona:structuredClone(r.persona),at:Date.now(),
     seats:structuredClone(b.seats),world:structuredClone(b.world),lines:structuredClone(r.lines.slice(0,b.end)),
     context:b.context,strategy:b.strategy,limit:b.limit}
 }

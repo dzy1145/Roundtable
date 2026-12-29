@@ -4,6 +4,7 @@ import type {Room} from './types.ts'
 import {desk} from './desk.ts'
 import {action,visible,night,reveal,living,phaseText,player,rules,commonRules,rolesFor} from './wolf.ts'
 import {Avatar,IconButton,Modal,Switch} from './widgets.tsx'
+import {Recap} from './recap.tsx'
 import {RoomError,useBottom} from './room.tsx'
 
 export function WolfRoom({r}:{r:Room}){
@@ -46,7 +47,7 @@ export function WolfRoom({r}:{r:Room}){
             const revealRole=reveal(g,p.n)&&(!g.me||identity||!!g.winner)
             return <button className={'chair'+(on?' speaking':'')+(!p.alive?' dead':'')+(me?' mine':'')+(clickable&&option===p.n?' pick':'')} key={p.n}
               disabled={!clickable} aria-label={p.n+' 号 '+p.seat.name} onClick={()=>select(p.n)} style={{left:(50+50*Math.cos(angle))+'%',top:(50+50*Math.sin(angle))+'%'}}>
-              <span className="face"><Avatar n={p.seat.avatar} size={40}/><i>{p.n}</i>{g.mayor===p.n&&<Crown size={15}/>}</span>
+              <span className="face"><Avatar n={p.seat.avatar} color={p.seat.color} size={40}/><i>{p.n}</i>{g.mayor===p.n&&<Crown size={15}/>}</span>
               <b>{me?'你':p.seat.name}</b>
               <span className="roleName">{revealRole?p.role:(!p.alive?'出局':me?'我的座位':'')}{revealRole&&!p.alive?' · 出局':''}</span>
             </button>
@@ -55,7 +56,7 @@ export function WolfRoom({r}:{r:Room}){
       </div>
       <div className="turn-box">
         <RoomError r={r} label="本步用本地规则" action={!myTurn&&a?()=>desk.safe(desk.play(r,false,undefined,true)):undefined}/>
-        {g.winner?<div className="row"><b className="grow">{g.winner}</b><button className="btn primary" onClick={()=>summary(true)}>对局复盘<ChevronRight size={15}/></button></div>
+        {g.winner?<div className="row"><b className="grow">{g.winner}</b><button className="btn primary" onClick={()=>summary(true)}>身份与票型<ChevronRight size={15}/></button></div>
           :job?<div className="row"><span className="dots"><i/><i/><i/></span><span className="grow">{hidden?'天黑请闭眼':(job.name?job.name+' · ':'')+job.what}</span><button className="btn" onClick={()=>desk.stop(r)}><Pause size={15}/>暂停</button></div>
           :myTurn&&a?<div className="block tight">
             <strong>{a.hint}</strong>
@@ -77,7 +78,7 @@ export function WolfRoom({r}:{r:Room}){
           const who=item.who?player(g,item.who):null
           const hide=!!g.me&&!identity&&!g.winner&&item.label==='身份'
           return <div key={i} className={'game-event'+(item.to?' private':'')+(who?' spoken':'')}>
-            <span>{who&&<Avatar size={23} n={who.seat.avatar}/>}{item.to&&<LockKeyhole size={12}/>}{item.to&&(!g.me||g.winner)?item.to.join('、')+' 号 · ':''}{who?who.n+' 号 '+who.seat.name+' · ':''}{item.label}</span>
+            <span>{who&&<Avatar size={23} n={who.seat.avatar} color={who.seat.color}/>}{item.to&&<LockKeyhole size={12}/>}{item.to&&(!g.me||g.winner)?item.to.join('、')+' 号 · ':''}{who?who.n+' 号 '+who.seat.name+' · ':''}{item.label}</span>
             {hide?<button className="inline" onClick={()=>look(true)}>查看身份</button>:<div>{item.text}</div>}
           </div>
         })}
@@ -88,8 +89,6 @@ export function WolfRoom({r}:{r:Room}){
       <p className="smalltext">{rules(g.size)}{commonRules}</p>
       <p className="smalltext">狼人依次提议，票数相同时随机决定目标。预言家每夜查一人。投票阶段可弃票。警长决定白天发言顺序，出局后可移交或撕毁警徽。第 12 天仍未分胜负则为平局。</p>
     </Modal>}
-    {replay&&<Modal title={g.winner} close={()=>summary(false)} width={490}>
-      {g.players.map(p=><div className="row" key={p.n}><Avatar n={p.seat.avatar} size={30}/><b className="grow">{p.n} 号　{p.seat.name}</b><span>{p.role}</span><span className="sub">{p.dead||'存活'}</span></div>)}
-    </Modal>}
+    {replay&&<Recap r={r} close={()=>summary(false)}/>}
   </div>
 }

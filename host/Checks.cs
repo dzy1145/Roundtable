@@ -25,14 +25,28 @@ internal static class Checks
         try
         {
             var store=new Store(Path.Combine(folder,"TestStore"));
-            store.Save("room-one",Json(new{text="中文消息"})); store.Save("room-one",Json(new{text="新消息"}));
-            Assert(Json(store.Load("room-one")!).Str("text")=="新消息","atomic save");
-            File.WriteAllText(Path.Combine(store.Root,"Data","room-one.json"),"{",Tools.Utf8);
-            Assert(Json(store.Load("room-one")!).Str("text")=="中文消息","read backup after interrupted write");
-            store.Save("room-one",Json(new{text="恢复"}));
-            Assert(Json(store.Load("room-one")!).Str("text")=="恢复","recover record");
-            store.Trash("room-one");
-            Assert(store.Load("room-one")==null&&Directory.GetFiles(Path.Combine(store.Root,"Archive")).Length>0,"local archive");
+            const string roomId="12345678-1234-1234-1234-1234567890ab",slot="room-"+roomId;
+            store.Save(slot,Json(new{text="中文消息"})); store.Save(slot,Json(new{text="新消息"}));
+            Assert(Json(store.Load(slot)!).Str("text")=="新消息","atomic save");
+            File.WriteAllText(Path.Combine(store.Root,"Data",slot+".json"),"{",Tools.Utf8);
+            Assert(Json(store.Load(slot)!).Str("text")=="中文消息","read backup after interrupted write");
+            store.Save(slot,Json(new{text="恢复"}));
+            Assert(Json(store.Load(slot)!).Str("text")=="恢复","recover record");
+            var data=Path.Combine(store.Root,"Data");
+            var archive=Tools.Folder(Path.Combine(store.Root,"Archive"));
+            File.WriteAllText(Path.Combine(archive,slot+".json.prev."+Tools.Stamp()),"old");
+            File.WriteAllText(Path.Combine(data,slot+".json."+Tools.Nonce()+".tmp"),"old");
+            var other=slot+"-other";
+            store.Save(other,Json(new{text="保留"}));
+            store.Save("library",Json(new{rooms=new[]{new{id=roomId,name="旧名"}}}));
+            var clean=Json(new{rooms=Array.Empty<object>()});
+            await Reject(()=>Task.Run(()=>store.EraseRoom("library",clean)),"reject non-room erasure");
+            store.EraseRoom(slot,clean);
+            Assert(store.Load(slot)==null&&Directory.GetFiles(archive).Length==0&&
+                Directory.GetFiles(data,slot+".json*").Length==0,"erase room, recovery copies and legacy archives");
+            Assert(Directory.GetFiles(data,"library.json*").All(f=>!File.ReadAllText(f).Contains(roomId))&&
+                Json(store.Load(other)!).Str("text")=="保留","no stale index, preserve adjacent room");
+            store.EraseRoom(slot,clean);
             var api=new Api(store);
             const string origin="https://example.invalid/v1";
             store.SetKey("demo",origin,"roundtable-test-value");
@@ -54,7 +68,23 @@ internal static class Checks
             Assert(claude["thinking"]?["type"]?.ToString()=="adaptive"&&claude["output_config"]?["effort"]?.ToString()=="high"&&claude["max_tokens"]?.ToString()=="1234","Messages parameters");
             var agy=Clients.AgResponse("""{"event":"init","init":{"model":"gemini-4-neon-high"}}"""+"\n"+"""{"event":"result","result":{"status":"SUCCESS","response":"ok"}}""","gemini-4-neon-high");
             Assert(agy=="ok","Antigravity response");
-            Assert(Clients.DshPatch("deepseek-flash","low","account").Contains("deepseek-account"),"DSH route");
+            var patch=Clients.DshPatch("deepseek-flash","low","account",folder);
+            Assert(patch.Contains("deepseek-account")&&JsonNode.Parse(patch)![0]!["config"]!["root"]!.ToString()==Path.Combine(folder,"sessions"),"isolated DSH session root");
+            var init=Json(new{@event="init",conversation_id=roomId,init=new{cwd=folder}}).GetRawText();
+            Assert(TurnScope.InitId(init,folder)==roomId&&TurnScope.InitId(init,other)==null&&
+                TurnScope.InitId(init.Replace("init","step_update"),folder)==null,"Antigravity cleanup uses only own init id");
+            var listing=Json(new{result=new{sessions=new[]{new{cwd=folder,session_id="12345678901234567"},new{cwd=folder+"2",session_id="12345678901234568"}}}}).GetRawText();
+            Assert(TurnScope.DoubaoSessions(listing,folder).SequenceEqual(["12345678901234567"]),"Doubao exact cwd isolation");
+            var turn=TurnScope.Create("doubao");
+            var dir=turn.DirectoryPath;
+            File.Delete(Path.Combine(dir,".owner"));
+            await turn.Finish(false);
+            Assert(!Directory.Exists(dir),"retry empty directory cleanup without accessing clients");
+            var isolated=TurnScope.Create("dsh");
+            var scratch=Tools.Folder(Path.Combine(isolated.DirectoryPath,"sessions","mock"));
+            File.WriteAllText(Path.Combine(scratch,"turn.json"),"local-test");
+            await isolated.Finish(false);
+            Assert(!Directory.Exists(isolated.DirectoryPath),"remove nested turn files");
             string streamed="";
             await LocalServer(async addr=>await api.Ask(Json(new{id="test",@base=addr,model="local",kind="chat",stream=true}),"test",s=>streamed+=s,ct),ct);
             Assert(streamed=="你好","UTF-8 streaming delta");

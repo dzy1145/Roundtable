@@ -1,5 +1,6 @@
 import type {Seat} from './types.ts'
 import {roster} from './cast.ts'
+import {voice,ownHistory,speech} from './voice.ts'
 
 export type Role='狼人'|'预言家'|'女巫'|'猎人'|'平民'
 type Phase='attack'|'inspect'|'save'|'poison'|'run'|'campaign'|'withdraw'|'elect'|'sheriffPK'|'reelect'|'direction'|'talk'|'vote'|'defend'|'revote'|'last'|'shoot'|'pass'|'over'
@@ -222,39 +223,126 @@ export function gamePrompt(g:Game){
     '公开记录：\n'+facts.filter(e=>!e.to).slice(-45).map(line).join('\n'),
     '当前第'+g.day+'天，'+a.hint+'。争取本阵营获胜。'
   ]
-  prompt.push(a.speak?'仅输出一段第一人称中文发言，口语化，结合具体票型和发言，80字内。不要输出分析过程、标签或动作。'
-    :'从以下可选行动选一个。只回复对应的数字，不附带理由。\n'+a.options.map(x=>x.n+' = '+x.label).join('\n'))
+  const said=facts.filter(e=>e.who)
+  const ballot=facts.filter(e=>e.label==='放逐票型').map(e=>e.text)
+  prompt.push(ownHistory(p.n,said,ballot))
+  if(a.speak){
+    const roleAdvice:Record<Role,string>={
+      狼人:'你知道队友。尽量把怀疑引到别人身上，也可以适当质疑同伴自保。别在嘴上暴露你拿到了狼队情报。',
+      预言家:'查验是真的筹码，自己决定何时跳出来。报查验要对上夜晚和座号，不凭空多报一晚。',
+      女巫:'你的药和谁挨刀是私事，想想现在值不值得说。不要冒充看到了其他夜间行动。',
+      猎人:'看清谁是真想把你送走的人。手里的枪是底牌，别每轮都拿它吓人。',
+      平民:'你没有夜间情报。找一处听着别扭的发言或一张奇怪的票，可以押错，不要编查验。'
+    }
+    const focus=a.phase==='last'?'你已经出局了，留一句最放不下的提醒或把没来得及说的事挑明。不要再承诺投票。':
+      a.phase==='defend'||a.phase==='sheriffPK'?'票打平了，正面回应一个人怀疑你的地方。':
+      a.phase==='campaign'?'想拿到警徽，就给人一个现在愿意投你的理由。':
+      said.length?'选一个眼前的人说话，被点名先回嘴。可以改票、拆穿、试探、保人。用坐席或原话让人知道你在说谁。':'刚开场，给出一个真实的试探或选择，别假装别人已经发过言。'
+    prompt.push(voice(p.seat,facts.length,said.slice(-4).map(e=>e.text)),roleAdvice[p.role],focus,
+      '只发这一次的聊天消息，几个字到两三句都行，上限 90 字。别说“信息不足”“先听后面发言”“建议大家关注票型”这类万能话，不要报幕、列提纲或输出推理过程。')
+  }else prompt.push('照着自己的发言和阵营目标决定，允许被新情况说服。只回一个有效数字，不附带理由。\n'+a.options.map(x=>x.n+' = '+x.label).join('\n'))
   return prompt.join('\n')
 }
 export function parseMove(a:Action,raw:string):Move{
   const clean=raw.trim().replace(/^["'“”\x60*]+|["'“”\x60*。.!！]+$/g,'')
-  if(a.speak&&clean)return {text:clean}
+  if(a.speak&&clean)return {text:speech(clean,'',a.actor)}
   const match=clean.match(/^(?:我(?:选择|投)?|选择|投给|选|答案[：:]?)?\s*(\d{1,2})\s*(?:号(?:玩家)?)?$/)
   const pick=match?Number(match[1]):a.options.find(o=>clean===o.label)?.n
   if(pick===undefined||!a.options.some(o=>o.n===pick))throw new Error('本次行动不符合规则，已停在原席位')
   return {pick}
 }
+// Only a player's own view and public ballots influence the rule-based seats.
+function localRead(g:Game,p:Player){
+  const log=record(g,p.n),talk=log.filter(e=>e.who)
+  const spoken=talk.filter(e=>e.day===g.day&&e.who!==p.n)
+  const others=nums(g).filter(n=>n!==p.n)
+  const checks=log.filter(e=>e.label==='查验')
+  const trusted=checks.filter(e=>e.text.endsWith('是好人。')).map(e=>parseInt(e.text))
+  const enemy=checks.filter(e=>e.text.endsWith('是狼人。')).map(e=>parseInt(e.text)).find(n=>others.includes(n))
+  const poll=log.filter(e=>e.label==='放逐票型').at(-1)
+  const voters=Array.from((poll?.text??'').matchAll(/(\d+)\s*→\s*(\d+|弃票)/g)).filter(x=>+x[2]===p.n).map(x=>+x[1]).filter(n=>others.includes(n))
+  const accuses=(e:Event,n:number)=>new RegExp('(?:^|[^0-9])'+n+'\\s*号').test(e.text)&&/狼|踩|怀疑|投|出|推|票给/.test(e.text)
+  const called=spoken.filter(e=>accuses(e,p.n)).at(-1)?.who
+  const declared=spoken.filter(e=>/我(?:是|跳)?预言家|查杀|金水/.test(e.text))
+  const mates=p.role==='狼人'?roleIn(g,'狼人'):[]
+  const choices=others.filter(n=>!mates.includes(n)&&!trusted.includes(n))
+  const leaning=(choices.length?choices:others).map(n=>{
+    const recent=spoken.filter(e=>e.who===n)
+    const score=(n===enemy?99:0)+(voters.includes(n)?3:0)+(called===n?3:0)
+      +(p.role==='狼人'&&declared.some(e=>e.who===n)?2:0)
+      +spoken.filter(e=>accuses(e,n)).length*.45
+      +(recent.length&&recent.every(e=>e.text.length<10)?.45:0)
+      +((p.n*31+n*17+g.day*7+p.seat.avatar*13)%23)/25
+    return {n,score}
+  }).sort((a,b)=>b.score-a.score).map(x=>x.n)
+  return {log,talk,spoken,trusted,enemy,voters,called,declared,leaning,poll}
+}
 export function botMove(g:Game,rng:()=>number=Math.random):Move{
   const a=action(g)!,p=player(g,a.actor)
   const chance=(value:number)=>({pick:Number(rng()<value)})
-  if(a.phase==='save')return chance(g.day===1?.8:.55)
-  if(a.phase==='poison')return roleIn(g,'女巫').length&&g.day===1?{pick:0}:chance(.5).pick?{pick:0}:{pick:random(a.options,rng).n}
-  if(a.phase==='run')return chance(p.role==='预言家'?.95:.33)
-  if(a.phase==='withdraw')return chance(.12)
-  const log=record(g,p.n)
-  const found=log.filter(e=>e.label==='查验'&&e.text.endsWith('是狼人。')).map(e=>parseInt(e.text)).find(n=>player(g,n).alive)
-  const last=log.filter(e=>!!e.who&&e.who!==p.n&&player(g,e.who).alive).at(-1)
-  const other=random(nums(g).filter(n=>n!==p.n),rng)
-  if(a.speak){
-    const subject=last?.who??other
-    if(a.phase==='last')return {text:'我的发言到这里了。请对一下今天的票型，别只看谁说得多。'}
-    if(found)return {text:'我是预言家，查过 '+found+' 号，是狼。我的票会投给他。'}
-    if(a.phase==='campaign')return {text:'我想拿警徽。第一轮先记录大家的站边，明天按票型核对。'}
-    if(a.phase==='defend'||a.phase==='sheriffPK')return {text:'我坚持上一轮的判断。希望大家回看最先带票的人，他给的理由够吗？'}
-    return {text:random(['想听听 '+subject+' 号为什么这样站边，先不急着归票。','我还没听到足够的证据，'+subject+' 号先留在观察位。','我会看 '+subject+' 号后面怎么投，过早认下好人容易被带偏。','今天我倾向从发言前后矛盾的人里选，'+subject+' 号可以多说点。'],rng)}
+  if(a.phase==='save')return chance(g.day===1?.82:.58)
+  if(a.phase==='run')return chance(p.role==='预言家'?.94:p.role==='狼人'?.43:.27)
+  if(a.phase==='withdraw')return chance(.15)
+  if(a.phase==='direction')return chance(.5)
+  const {log,talk,spoken,trusted,enemy,voters,called,declared,leaning,poll}=localRead(g,p)
+  const target=leaning[0],other=target+'号'
+  const last=spoken.at(-1),prev=last?.who+'号'
+  const alive=nums(g)
+  const seen=trusted.find(n=>alive.includes(n))
+  const used=new Set(talk.map(e=>e.text))
+  const sayOne=(...lines:string[])=>{
+    const fresh=lines.filter(t=>!used.has(t))
+    return {text:random(fresh.length?fresh:lines,rng)}
   }
-  if(found&&a.options.some(o=>o.n===found))return {pick:found}
-  let opts=a.options.filter(o=>o.n!==0)
-  if(p.role==='狼人'&&['vote','revote'].includes(a.phase))opts=opts.filter(o=>player(g,o.n).role!=='狼人')
-  return {pick:random(opts.length?opts:a.options,rng).n}
+  if(a.speak){
+    if(a.phase==='last'){
+      if(enemy)return sayOne(enemy+'号我真验过，狼。别让他再混一晚。','我人都走了，验的 '+enemy+' 号查杀还在啊。')
+      if(voters.length&&poll?.day===g.day)return sayOne('把我票出去的，'+voters[0]+'号，明早你自己解释吧。','我走了。'+voters.join('、')+' 这几票你们自己琢磨。')
+      return sayOne('行吧，'+other+'接下来怎么说我倒挺想听的。','啊？没到我把话说完呢。你们记一下'+other+'。','我这就走了？'+other+'要是一直留着，别忘了问他。')
+    }
+    if(enemy)return sayOne('我跳预言家，'+enemy+'号查杀。票别散了。',enemy+'号是狼，我验的。还有人要跟我对跳吗？','别争那两个了，我这儿有实锤。'+enemy+'号查杀。')
+    if(a.phase==='defend'||a.phase==='sheriffPK'){
+      if(voters.length&&poll?.day===g.day)return sayOne(voters[0]+'号，你这一票冲我来的？哪句话让你不舒服了？','我认我刚才说快了。可'+voters[0]+'号你倒是给个投我的理由啊。')
+      return sayOne('平票了才听我说是吧。'+other+'，咱俩的理由摆出来比比。','我还想留一轮。'+other+'先把自己的判断讲清楚。','我这边不用改，倒想知道'+other+'在躲什么。')
+    }
+    if(p.role==='预言家'&&seen&&(a.phase==='campaign'||g.day>1||declared.length))return sayOne('我是预言家。'+seen+'号金水，我想再摸摸'+other+'。',seen+'号我验过，是好人。别往他身上拱火。')
+    if(a.phase==='campaign'){
+      if(p.role==='狼人'&&rng()<.55)return sayOne('那我先跳预言家，'+other+'金水。警徽给我，明早听结果。','我预言家，验过'+other+'了，好人。警徽我想拿。')
+      return sayOne('我上来主要想问'+other+'一句，今天你敢定谁？','这警徽我想要。拿到了我先让'+other+'开口。','有人要跳预言家吗？你报得清楚我就退。','给我警徽也行，今天我想把'+other+'留到最后说。')
+    }
+    if(called)return sayOne(called+'号，怎么绕到我这儿了？你倒是挑句原话啊。',called+'号先等等，你这就给我定狼了？','我没听错吧，'+called+'号这口锅也能扣我头上？')
+    if(voters.length)return sayOne('上轮'+voters[0]+'号投我，那一票我还记着。今天说说呗。','我先找'+voters[0]+'号聊，昨天为啥给我那票？')
+    if(p.role==='女巫'&&g.day>1){
+      const save=log.find(e=>e.label==='女巫'&&e.text.includes('救下'))
+      if(save&&!talk.some(e=>e.who===p.n&&e.text.includes('女巫')))return {text:'我女巫。'+save.text.replace('你救下','我救下')+'这事我就说一次。'}
+    }
+    if(declared.length>=2&&declared[0].who!==declared.at(-1)?.who)return sayOne(declared[0].who+'号跟'+declared.at(-1)!.who+'号，你俩把验人的顺序对一遍。','这俩都在报身份？我先不信'+declared.at(-1)!.who+'号。')
+    if(last&&last.text.length>=5&&!last.text.includes('“')&&rng()<.5){
+      const quote=last.text.replace(/[「」“”]/g,'').split(/[。！？\n]/)[0].trim().slice(0,12)
+      if(quote)return sayOne(prev+'你说“'+quote+'”，这句我听着不太对。','等一下，'+prev+'那个“'+quote+'”是认真的吗？',prev+'，“'+quote+'”后面呢？我没跟上。')
+    }
+    if(!last)return sayOne('那我先点'+other+'。你今天想跟谁走？','我先说？行。'+other+'，先别看别人，聊聊你呗。','今天我想从'+other+'问起。昨晚这结果你意外吗？')
+    return sayOne('我这票现在偏'+other+'，有想捞他的没？','我不想跟'+prev+'走。'+other+'反而更让我没底。',other+'你直接说想投谁吧，我想听个准话。','我押'+other+'，押错了明天回来挨骂。','等等，我刚还在想'+prev+'，现在有点想改成'+other+'了。')
+  }
+  const legal=a.options.map(o=>o.n).filter(Boolean)
+  const can=leaning.filter(n=>legal.includes(n))
+  if(a.phase==='poison'){
+    if(g.day===1||rng()<.54)return {pick:0}
+    return {pick:can[0]??0}
+  }
+  if(a.phase==='attack'){
+    const exposed=log.filter(e=>e.who&&/我(?:是|跳)?预言家/.test(e.text)&&legal.includes(e.who)).at(-1)
+    const pack=log.filter(e=>e.day===g.day&&e.label==='狼队').map(e=>Number(e.text.match(/袭击 (\d+)/)?.[1])).find(n=>legal.includes(n))
+    return {pick:exposed?.who??pack??random(legal,rng)}
+  }
+  if(a.phase==='elect'||a.phase==='reelect'||a.phase==='pass'){
+    const like=legal.find(n=>trusted.includes(n))??legal.find(n=>declared.some(e=>e.who===n))
+    return {pick:like??(legal.length?random(legal,rng):0)}
+  }
+  if(a.phase==='inspect')return {pick:can[0]??random(legal,rng)}
+  if(enemy&&legal.includes(enemy))return {pick:enemy}
+  const own=talk.filter(e=>e.who===p.n&&e.day===g.day).at(-1)
+  const promise=Number(own?.text.match(/(?:我押|我这票现在偏|改成)(\d+)号/)?.[1])
+  if(can.includes(promise)&&!called)return {pick:promise}
+  return {pick:can.length?(rng()<.8?can[0]:random(can,rng)):0}
 }

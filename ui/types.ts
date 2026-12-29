@@ -1,9 +1,10 @@
 import type { Game } from './wolf.ts'
 import type {Party} from './party.ts'
+import type {Mystery} from './mystery.ts'
 export type Local='dsh'|'codex'|'agy'|'doubao'
 export type Protocol='chat'|'responses'|'anthropic'
 export type Kind=Local|Protocol
-export type Mode='talk'|'life'|'wolf'|'under'|'soup'
+export type Mode='talk'|'life'|'wolf'|'under'|'soup'|'identity'|'models'
 export type Strategy='natural'|'order'|'together'|'mention'
 export type Config={
   id:string; name:string; kind:Kind; model:string; effort:string; base?:string; hasKey?:boolean; stream?:boolean;
@@ -13,7 +14,7 @@ export type Config={
 export type Model={id:string; name:string; efforts:string[]}
 export type Client={kind:Local; path:string|null; signedIn:boolean|null}
 export type Seat={
-  id:string; name:string; avatar:number; job:string; bio:string; tone:string; interest:string;
+  id:string; name:string; avatar:number;color?:string; job:string; bio:string; tone:string; interest:string;
   source:string; model?:string; effort?:string; manual?:boolean; localPersona?:boolean
 }
 export type Team={id:string; name:string; seats:Seat[]}
@@ -28,20 +29,20 @@ export type Bookmark={
   context:string;strategy:Strategy;limit:number;world?:World
 }
 export type Line={
-  id:string; from:string; name:string; avatar:number; text:string; at:number; model?:string; label?:string; day?:number;quote?:Quoted
+  id:string; from:string; name:string; avatar:number;color?:string; text:string; at:number; model?:string; label?:string; day?:number;quote?:Quoted
 }
 export type Room={
-  id:string;name:string;mode:Mode;seats:Seat[];user:string;avatar:number;at:number;lines:Line[];calls?:number;cap?:number;continuous?:boolean;
-  strategy:Strategy;limit:number;context:string;world?:World;game?:Game;pinned?:boolean;party?:Party;
+  id:string;name:string;mode:Mode;seats:Seat[];persona?:Seat;user:string;avatar:number;color?:string;at:number;lines:Line[];calls?:number;cap?:number;continuous?:boolean;
+  strategy:Strategy;limit:number;context:string;world?:World;game?:Game;pinned?:boolean;party?:Party;mystery?:Mystery;
   pending?:{ids:string[];next:number;kind:'talk'|'together';start:number;limit:number};draft?:string;quoting?:Quoted;bookmarks?:Bookmark[]
 }
-export type IndexEntry=Pick<Room,'id'|'name'|'mode'|'at'|'pinned'>
+export type IndexEntry=Pick<Room,'id'|'name'|'mode'|'at'|'pinned'>&{puzzle?:number}
 export type Library={
-  schema:1; configs:Config[];cards:Seat[];teams:Team[];rooms:IndexEntry[];user:string;avatar:number;recent?:{under:number[];soup:number[]};
+  schema:1; configs:Config[];cards:Seat[];teams:Team[];rooms:IndexEntry[];user:string;avatar:number;color?:string;recent?:{under:number[];soup:number[]};
   limit:number;strategy:Strategy;selected:Seat[];compact:boolean;muted?:boolean;chosenTab?:'roles'|'models';theme?:'light'|'dark'|'system'
 }
-export type Job={abort:AbortController;name:string;stream:string;avatar:number;what:string;canStop:boolean}
-export const modes:Record<Mode,string>={talk:'自由群聊',life:'日常世界',wolf:'狼人杀',under:'谁是卧底',soup:'海龟汤'}
+export type Job={room:string;abort:AbortController;name:string;stream:string;avatar:number;color?:string;what:string;canStop:boolean}
+export const modes:Record<Mode,string>={talk:'自由群聊',life:'日常世界',wolf:'狼人杀',under:'谁是卧底',soup:'海龟汤',identity:'谁是 AI',models:'猜模型'}
 export const strategyNames:Record<Strategy,string>={natural:'自然接话',order:'依次发言',together:'独立作答',mention:'仅点名'}
 export const localNames:Record<Kind,string>={dsh:'DSH',codex:'Codex',agy:'Antigravity',doubao:'豆包',chat:'Chat Completions',responses:'Responses',anthropic:'Anthropic Messages'}
 export const effortText:Record<string,string>={'':'跟随默认',none:'无',off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高',ultra:'Ultra',persistent:'持久'}
