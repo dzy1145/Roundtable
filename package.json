@@ -1,0 +1,26 @@
+{
+  "name":"roundtable-desktop",
+  "version":"1.0.0",
+  "private":true,
+  "type":"module",
+  "scripts": {
+    "build":"tsc -p tsconfig.json && node scripts/build.mjs",
+    "package":"node scripts/package.mjs",
+    "test":"node --test tests/*.test.mjs",
+    "smoke":"node tests/smoke.mjs && node tests/party-ui.mjs && node tests/restore.mjs"
+  },
+  "dependencies": {
+    "react":"^19.2.0",
+    "react-dom":"^19.2.0",
+    "lucide-react":"^1.40.0",
+    "marked":"^17.0.0",
+    "dompurify":"^3.3.0"
+  },
+  "devDependencies": {
+    "esbuild":"^0.27.0",
+    "typescript":"^5.9.3",
+    "@types/react":"^19.2.0",
+    "@types/react-dom":"^19.2.0",
+    "playwright-core":"^1.58.0"
+  }
+}
