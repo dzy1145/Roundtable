@@ -15,6 +15,7 @@ export function PersonalCard({r}:{r:Room}){
     r.lines=r.lines.map(l=>l.from==='user'?{...l,avatar:edit.avatar,color:edit.color}:l)
     if(table?.me)table.players[table.me-1].seat={...edit}
     if(r.mystery)r.mystery.players[r.mystery.me-1]={...edit}
+    if(r.hunt)r.hunt.players[r.hunt.me-1]={...edit}
     desk.update(r,false);show(null)
   }
   return <>

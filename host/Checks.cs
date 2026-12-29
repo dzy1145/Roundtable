@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 namespace Roundtable;
 
-internal static class Checks
+internal static partial class Checks
 {
     static int count;
     static void Assert(bool ok,string label)
@@ -100,6 +100,7 @@ internal static class Checks
             await Exchange("anthropic","data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n");
             await Exchange("anthropic","{\"content\":[{\"type\":\"text\",\"text\":\"你好\"}]}","application/json");
             await Reject(()=>Exchange("responses","data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"),"drop incomplete SSE");
+            await UpdateChecks(folder,ct);
             Console.WriteLine(count+" checks passed");
             return 0;
         }

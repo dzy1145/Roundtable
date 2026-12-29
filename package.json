@@ -1,13 +1,13 @@
 {
   "name":"roundtable-desktop",
-  "version":"1.1.0",
+  "version":"1.2.0",
   "private":true,
   "type":"module",
   "scripts": {
     "build":"tsc -p tsconfig.json && node scripts/build.mjs",
     "package":"node scripts/package.mjs",
     "test":"node --test tests/*.test.mjs",
-    "smoke":"node tests/smoke.mjs && node tests/party-ui.mjs && node tests/mystery-ui.mjs && node tests/restore.mjs"
+    "smoke":"node tests/smoke.mjs && node tests/party-ui.mjs && node tests/mystery-ui.mjs && node tests/hunt-ui.mjs && node tests/restore.mjs && node tests/update-ui.mjs"
   },
   "dependencies": {
     "react":"^19.2.0",

@@ -15,13 +15,21 @@ export async function sandbox(){
     const simulatedData=JSON.parse(sessionStorage.getItem('test-reload')??'{}')
     const requests=[]
     const handlers=[]
-    window.testState={simulatedData,requests,delay:10,answers:[],fail:false}
+    window.testState={simulatedData,requests,delay:10,answers:[],fail:false,updates:[]}
     window.chrome=window.chrome||{}
     window.chrome.webview={
       addEventListener(_,f){handlers.push(f)},
       async postMessage({id,method,args}){
         args=structuredClone(args)
         let result=null,ok=true
+        if(method.startsWith('update')){
+          window.testState.updates.push(method)
+          const progress=report=>handlers.forEach(f=>f({data:{evt:'chunk',id,delta:JSON.stringify(report)}}))
+          if(window.testState.update){
+            try{result=await window.testState.update(method,progress)}catch{ok=false}
+          }else if(method==='updateInfo')result={current:'1.0.0',enabled:true,state:{phase:'idle',error:'',received:0}}
+          else result={phase:'latest',received:0,error:''}
+        }
         switch(method){
           case 'save':
             if(window.testState.diskFull){ok=false;break}

@@ -1,6 +1,7 @@
 import type { Game } from './wolf.ts'
 import type {Party} from './party.ts'
 import type {Mystery} from './mystery.ts'
+import type {Hunt} from './hunt.ts'
 export type Local='dsh'|'codex'|'agy'|'doubao'
 export type Protocol='chat'|'responses'|'anthropic'
 export type Kind=Local|Protocol
@@ -33,16 +34,17 @@ export type Line={
 }
 export type Room={
   id:string;name:string;mode:Mode;seats:Seat[];persona?:Seat;user:string;avatar:number;color?:string;at:number;lines:Line[];calls?:number;cap?:number;continuous?:boolean;
-  strategy:Strategy;limit:number;context:string;world?:World;game?:Game;pinned?:boolean;party?:Party;mystery?:Mystery;
+  strategy:Strategy;limit:number;context:string;world?:World;game?:Game;pinned?:boolean;party?:Party;mystery?:Mystery;hunt?:Hunt;
   pending?:{ids:string[];next:number;kind:'talk'|'together';start:number;limit:number};draft?:string;quoting?:Quoted;bookmarks?:Bookmark[]
 }
 export type IndexEntry=Pick<Room,'id'|'name'|'mode'|'at'|'pinned'>&{puzzle?:number}
 export type Library={
+  autoUpdate?:boolean;skipUpdate?:string
   schema:1; configs:Config[];cards:Seat[];teams:Team[];rooms:IndexEntry[];user:string;avatar:number;color?:string;recent?:{under:number[];soup:number[]};
   limit:number;strategy:Strategy;selected:Seat[];compact:boolean;muted?:boolean;chosenTab?:'roles'|'models';theme?:'light'|'dark'|'system'
 }
 export type Job={room:string;abort:AbortController;name:string;stream:string;avatar:number;color?:string;what:string;canStop:boolean}
-export const modes:Record<Mode,string>={talk:'自由群聊',life:'日常世界',wolf:'狼人杀',under:'谁是卧底',soup:'海龟汤',identity:'谁是 AI',models:'猜模型'}
+export const modes:Record<Mode,string>={talk:'自由群聊',life:'日常世界',wolf:'狼人杀',under:'谁是卧底',soup:'海龟汤',identity:'谁是真人',models:'猜模型'}
 export const strategyNames:Record<Strategy,string>={natural:'自然接话',order:'依次发言',together:'独立作答',mention:'仅点名'}
 export const localNames:Record<Kind,string>={dsh:'DSH',codex:'Codex',agy:'Antigravity',doubao:'豆包',chat:'Chat Completions',responses:'Responses',anthropic:'Anthropic Messages'}
 export const effortText:Record<string,string>={'':'跟随默认',none:'无',off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高',ultra:'Ultra',persistent:'持久'}

@@ -31,7 +31,8 @@ function Topic({g,index}:{g:Mystery;index:number}){
     {q.closed&&!blind&&<>
       <div className="party-note finale"><b>{identity?(g.variant==='human'?'真人':'模仿者'):'本轮模型'}</b>
         <span>{identity?playerName(g,g.target):g.labels[g.order[index]-1]}</span>
-        {identity&&<span>最高票　{leaders(g).map(n=>n+' 号').join('、')}</span>}
+        {g.variant==='human'&&<span>最高票　{leaders(g).map(n=>n+' 号').join('、')}</span>}
+        {g.variant==='robot'&&<span>你的选择　{q.votes[g.me]} 号</span>}
       </div>
       <div className="ballot-grid">
         {numbers(g.players.length).map(n=><div key={n} className="row">
@@ -95,8 +96,8 @@ function GuessBallot({r}:{r:Room}){
 }
 
 const help={
-  human:'你是唯一的真人。全员用随机身份回答相同的问题，答案收齐才公开。投票时大家都在找真人，你也能把票投给别人。你单独获最高票就算被识破，平票算藏住。',
-  robot:'一位伙伴会故意模仿机械客服腔，其他人尽力融入。收齐答案后可以追问，最多三题。你的目标是投中模仿者，其他人的票也会一起揭晓。',
+  human:'只有你是真人。最多答 3 题，大家一起投票。只有你单独票数最高才输。',
+  robot:'有人故意用机器口吻回答。最多问 3 题，你投中就赢。',
   blind:'同一道题会发给所有候选模型。最多追问两次，字母代号不变。每个模型只能选一次，重复选择会交换位置。',
   contest:'每题随机抽一款模型回答，可能重复。你和伙伴分别猜本轮的模型，所有猜测收齐后公布。猜对得一分，累计分最高者获胜。'
 }

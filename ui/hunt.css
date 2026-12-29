@@ -1,0 +1,15 @@
+.hunt-round{margin:0 auto 20px;max-width:780px;min-width:0}
+.hunt-round h2{font-size:17px;line-height:1.7;margin:17px 0 15px;overflow-wrap:anywhere}
+.hunt-round .party-line{user-select:text}
+.hunt-round .party-line.own .col>span{color:var(--accent)}
+.hunt .party-actions{max-height:47%;overflow:auto}
+.hunt .party-actions textarea{width:100%}
+.hunt .party-person .iconBtn{width:23px;height:26px}
+.hunt .party-person b{font-weight:550}
+.hunt-pick,.hunt-results>.row{gap:7px;flex-wrap:wrap}
+.hunt-pick .primary{margin-left:auto}
+.hunt-results{padding:13px 0;border-top:1px solid var(--line);margin-top:14px;color:var(--muted);font-size:13px}
+.hunt-results>.row{gap:7px 16px}
+.hunt-results b{font-size:12px;font-weight:500;color:var(--sub)}
+.hunt-results summary{font-size:12px;color:var(--sub);padding:10px 0 0}
+.hunt-results .ballot-grid{font-size:12px;gap:6px;margin-bottom:0}

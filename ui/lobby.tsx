@@ -10,6 +10,7 @@ import {rules,commonRules} from './wolf.ts'
 import {UnderSetup,SoupSetup} from './partysetup.tsx'
 import type {UnderOptions,SoupOptions} from './party.ts'
 import {distinctModels} from './mystery.ts'
+import {huntRule} from './hunt.ts'
 import type {Variant} from './mystery.ts'
 
 export function StrategyFields({value,limit,change}:{value:Strategy;limit:number;change:(s:Strategy,n:number)=>void}){
@@ -19,7 +20,7 @@ export function StrategyFields({value,limit,change}:{value:Strategy;limit:number
   </div>
 }
 export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again?:Room}){
-  const [mode,setMode]=useState<Mode|null>(again?.mode??null),[name,setName]=useState(again?.name??'')
+  const [mode,setMode]=useState<Mode|null>(again?.mode??null),[name,setName]=useState(again?.mode==='identity'&&again.mystery?'':again?.name??'')
   const [seats,setSeats]=useState(()=>structuredClone(initial).map(s=>{
     const card=desk.lib.cards.find(x=>x.id===s.id)
     return card&&!s.localPersona?{...s,tone:card.tone}:s
@@ -33,14 +34,13 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
   const [soup,setSoup]=useState<SoupOptions>({mode:h?!h.me?'watch':h.me===h.host?'host':'play':'play',host:seats[h?h.host-1-(h.me?1:0):0]?.id??seats[0].id,topic:-1})
   const [setting,setSetting]=useState(0),[world,setWorld]=useState<World>(()=>({day:1,place:worlds[0].place,time:worlds[0].time,setting:worlds[0].setting,userRole:worlds[0].userRole,roles:{},bonds:{},notes:[]}))
   const [err,warn]=useState('')
-  const [identity,disguise]=useState<Variant>(again?.mode==='identity'?again.mystery!.variant:'human')
   const [guess,variant]=useState<Variant>(again?.mode==='models'?again.mystery!.variant:'blind')
-  const [table,setTable]=useState(again?.mystery?.players.length??Math.min(12,Math.max(4,seats.length+1)))
+  const [table,setTable]=useState(again?.hunt?.players.length??again?.mystery?.players.length??Math.min(12,Math.max(4,seats.length+1)))
   const [rounds,setRounds]=useState(again?.mystery?.limit??3)
   const models=mode==='models'?distinctModels(seats.filter(s=>desk.lib.configs.some(c=>c.id===s.source)),desk.lib.configs):[]
   const extra=desk.lib.configs.filter(c=>c.model&&!seats.some(s=>s.source===c.id&&(!s.model||s.model===c.model)))
   const [advanced,toggle]=useState(false)
-  const names={talk:seats.slice(0,3).map(s=>s.name).join('、')+(seats.length>3?'等的群聊':'的群聊'),life:setting===3?'新世界':worlds[setting].name,wolf:size+' 人狼人杀',under:under.size+' 人谁是卧底',soup:'海龟汤',identity:identity==='human'?'找出真人':'谁在演 AI',models:guess==='blind'?'模型盲测':'模型竞猜'}
+  const names={talk:seats.slice(0,3).map(s=>s.name).join('、')+(seats.length>3?'等的群聊':'的群聊'),life:setting===3?'新世界':worlds[setting].name,wolf:size+' 人狼人杀',under:under.size+' 人谁是卧底',soup:'海龟汤',identity:'谁是真人',models:guess==='blind'?'模型盲测':'模型竞猜'}
   const choose=(v:Mode)=>{setMode(v);setName('');warn('');toggle(false)}
   const allowed=mode==='identity'?seats.length<table:mode==='models'?models.length>=2&&seats.every(s=>desk.lib.configs.some(c=>c.id===s.source)):mode==='life'?!!world.setting.trim():mode==='wolf'?seats.length<=(watch?size:size-1):
     mode==='under'?seats.length<=under.size-(under.watch?0:1)&&(!under.custom||under.custom.every(t=>t.trim())):
@@ -49,7 +49,7 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
     if(!mode||!allowed)return
     try{
       const r=desk.create({name:name.trim()||names[mode],mode,seats,context,world:mode==='life'?world:undefined,wolf:mode==='wolf'?{size,watch,local}:undefined,
-        mystery:mode==='identity'||mode==='models'?{variant:mode==='identity'?identity:guess,size:table,rounds}:undefined,
+        hunt:mode==='identity'?table:undefined,mystery:mode==='models'?{variant:guess,size:table,rounds}:undefined,
         under:mode==='under'?under:undefined,soup:mode==='soup'?{...soup,custom:soup.mode==='host'&&soup.custom?{...soup.custom,title:soup.custom.title.trim()||'无题'}:undefined}:undefined})
       r.strategy=style;r.limit=limit;desk.update(r);close()
     }catch(e){warn(message(e))}
@@ -59,7 +59,7 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
   const players=watch?size:size-1
   return <Modal title={mode?modes[mode]:'选择玩法'} close={close} width={548} back={mode?()=>{setMode(null);warn('')}:undefined} footer={mode?buttons(close,start,modeTitles[mode],!allowed):undefined}>
     {!mode?<><div className="roster">{seats.map(s=><button key={s.id} title={s.name+' · '+bindLabel(s,desk.lib.configs)} onClick={()=>openEdit(s)}><Avatar n={s.avatar} color={s.color} size={28}/>{s.name}</button>)}</div>
-      <div className="mode-grid">{kinds.map(k=><button key={k} className="mode-card" onClick={()=>choose(k)}><div className="row"><ModeIcon mode={k} size={25}/><ArrowUpRight size={16}/></div><strong>{modes[k]}</strong><span className="sub">{{talk:'话题讨论、自由接话',life:'角色扮演、关系与记忆',wolf:'6 人快局、9 人警长局',under:'描述与投票、白板局',soup:'猜谜、出题或旁观',identity:'找真人、识破模仿者',models:'盲测配对、同桌竞猜'}[k]}</span></button>)}</div>
+      <div className="mode-grid">{kinds.map(k=><button key={k} className="mode-card" onClick={()=>choose(k)}><div className="row"><ModeIcon mode={k} size={25}/><ArrowUpRight size={16}/></div><strong>{modes[k]}</strong><span className="sub">{{talk:'话题讨论、自由接话',life:'角色扮演、关系与记忆',wolf:'6 人快局、9 人警长局',under:'描述与投票、白板局',soup:'猜谜、出题或旁观',identity:'混进 AI 里，别被投出去',models:'盲测配对、同桌竞猜'}[k]}</span></button>)}</div>
     </>:<>
       <Field label={mode==='life'?'世界名称':'房间名称'}><input aria-label="房间名称" maxLength={45} value={name} placeholder={names[mode]} onChange={e=>setName(e.target.value)}/></Field>
       {mode==='talk'&&<>
@@ -81,9 +81,8 @@ export function Setup({initial,close,again}:{initial:Seat[];close:()=>void;again
         </details>
       </>}
       {mode==='identity'&&<>
-        <Field label="玩法"><Segmented value={identity} items={[['human','找出真人'],['robot','谁在演 AI']]} set={disguise}/></Field>
         <div className="row"><b className="grow">人数</b><Counter min={Math.min(12,Math.max(3,seats.length+1))} max={12} value={table} set={setTable}/></div>
-        <div className="rules">{identity==='human'?'你是唯一的真人。所有人用随机身份回答同一道题，你要躲过其他人的票。':'一人故意用机器口吻回答，你和其他玩家要找出模仿者。'}<br/>最多三题 · 同时投票{table>seats.length+1?' · 自动补位 '+(table-seats.length-1)+' 人':''}</div>
+        <div className="rules">{huntRule}{table>seats.length+1&&<><br/>自动补位 {table-seats.length-1} 人</>}</div>
         {!allowed&&<div className="errorText">需要为你的角色保留一个席位</div>}
       </>}
       {mode==='models'&&<>

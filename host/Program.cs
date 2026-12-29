@@ -15,10 +15,22 @@ internal static class Program
     public static int Main(string[] args)
     {
         if(args is ["--check"]) return Checks.Run().GetAwaiter().GetResult();
-        bool smoke = args is ["--smoke"];
+        if(args is ["--apply-update",var parent,var token,var version,var digest])
+            return UpdateInstaller.Apply(parent,token,version,digest);
+#if UPDATE_PROOF
+        if(args is ["--update-proof",..])return UpdateProof.Run(args).GetAwaiter().GetResult();
+#endif
+        bool smoke=args is ["--smoke"] or ["--smoke-update",_];
+        string? restart=args is ["--after-update" or "--smoke-update",var nonce]?nonce:null;
+        bool rollback=args is ["--update-failed"];
+        if(!smoke&&restart==null&&!rollback&&UpdateInstaller.InProgress())return 0;
+        if(restart!=null){
+            try{using var handle=UpdateInstaller.Open(restart,"ready");}catch{return 2;}
+        }
         using var instance = new Mutex(true, smoke ? null : @"Local\Roundtable-Desktop-1", out bool fresh);
         if(!fresh)
         {
+            if(restart!=null)return 2;
             foreach(var p in Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName))
                 if(p.Id!=Environment.ProcessId && p.MainWindowHandle!=0)
                 {
@@ -29,7 +41,7 @@ internal static class Program
             return 0;
         }
         var app = new Application();
-        var shell=new Shell(smoke);
+        var shell=new Shell(smoke,restart,rollback);
         var result=app.Run(shell);
         if(smoke)shell.CleanTestProfile();
         return result;
@@ -44,12 +56,15 @@ internal sealed class Shell : Window
     readonly WebView2 web = new();
     readonly Store store;
     readonly Api api;
+    readonly AppUpdate updates;
     readonly bool smoke;
+    readonly string? restart;
+    readonly bool rollback;
     readonly Dictionary<string,CancellationTokenSource> active=[];
     readonly Dictionary<string,string> roomCalls=[];
     readonly CancellationTokenSource lifetime=new();
     int exitCode = 0;
-    bool closing, signingIn, flushing;
+    bool closing, signingIn, flushing, installing, acknowledged;
     int inferences;
     long flushId;
     [DllImport("dwmapi.dll")]
@@ -80,12 +95,15 @@ internal sealed class Shell : Window
         if(DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,33,ref round,sizeof(int))==0)
             chrome.GlassFrameThickness=new Thickness(1);
     }
-    public Shell(bool test)
+    public Shell(bool test,string? startup,bool recovered)
     {
         smoke=test;
+        restart=startup;
+        rollback=recovered;
         var home = smoke ? Path.Combine(Path.GetTempPath(),"Roundtable-check-"+Tools.Nonce())
                          : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Roundtable");
         store=new Store(home);
+        updates=new AppUpdate(home);
         api=new Api(store);
         Title="同桌 · Roundtable";
         Width=Math.Min(1280,SystemParameters.WorkArea.Width*0.9);
@@ -100,11 +118,12 @@ internal sealed class Shell : Window
         SourceInitialized+=(_,_)=>ConfigureCorners();
         web.DefaultBackgroundColor=System.Drawing.Color.White;
         Content=web;
-        if(smoke){ ShowActivated=false;ShowInTaskbar=false;Opacity=0; }
+        if(smoke||restart!=null){ ShowActivated=false;ShowInTaskbar=false;Opacity=0; }
         Loaded+=Ready;
         StateChanged+=(_,_)=>{ BorderThickness=WindowState==WindowState.Maximized?new Thickness(7):new Thickness(0); Push(new {evt="max",value=WindowState==WindowState.Maximized}); };
         Closed+=(_,_)=>{ lifetime.Cancel(); web.Dispose(); Application.Current.Shutdown(exitCode); };
         Closing+=async (_,e)=>{
+            if(installing&&!closing){e.Cancel=true;return;}
             if(closing&&inferences>0){e.Cancel=true;return;}
             if (closing || smoke || web.CoreWebView2==null) return;
             e.Cancel=true;
@@ -168,6 +187,11 @@ internal sealed class Shell : Window
             core.WebMessageReceived+=OnMessage;
             core.ProcessFailed+=(_,e)=>{ if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited && !closing)core.Reload(); };
             core.Navigate(Origin+"index.html");
+            if(!smoke&&restart!=null)
+            {
+                await Task.Delay(30000,lifetime.Token);
+                if(!acknowledged)Fail("更新启动超时");
+            }
             if(smoke)
             {
                 await Task.Delay(20000,lifetime.Token);
@@ -179,7 +203,7 @@ internal sealed class Shell : Window
     }
     void Fail(string text)
     {
-        if (smoke) Console.Error.WriteLine(text);
+        if (smoke||restart!=null&&!acknowledged) Console.Error.WriteLine(text);
         else MessageBox.Show(text,"同桌",MessageBoxButton.OK,MessageBoxImage.Error);
         closing=true;exitCode=1;Close();
     }
@@ -202,7 +226,8 @@ internal sealed class Shell : Window
             var x=data.GetProperty("args");
             if(method=="cancel"){if(active.TryGetValue(x.Str("target"),out var pending))pending.Cancel();Push(new {id,ok=true});return;}
             using var task=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            if(flushing && method is "ask" or "models")throw new UserError("正在退出，已停止发起请求");
+            if(installing||closing&&method!="flushed")throw new UserError("正在退出");
+            if(flushing && method is "ask" or "models" or "login" or "updateInstall")throw new UserError("正在退出，已停止发起请求");
             if(method is "ask" or "models")
             {
                 if(!active.TryAdd(id,task))throw new UserError("请求编号重复");
@@ -233,14 +258,44 @@ internal sealed class Shell : Window
     }
     async Task<object?> Handle(string method,string id,JsonElement x,CancellationToken ct)
     {
+        if(smoke&&method.StartsWith("update")&&method!="updateInfo")throw new UserError("启动测试禁止联网更新");
         if(smoke && method is "clients" or "models")return Array.Empty<object>();
         if(smoke && method=="ask" && (x.GetProperty("config").Str("kind")!="chat"||
             !x.GetProperty("config").Str("base").StartsWith("http://127.0.0.1:",StringComparison.Ordinal)))throw new UserError("离线测试禁止外部请求");
         switch(method)
         {
             case "ready":
+                if(restart!=null&&!acknowledged){
+                    await Task.Delay(150,ct);
+                    var loaded=await web.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('main .page-title')");
+                    if(loaded!="true"||!smoke&&!AcceptUpdate()){Fail("新版未就绪");return null;}
+                    if(!smoke){
+                        ShowInTaskbar=true;Opacity=1;ShowActivated=true;Activate();
+                    }
+                }
                 if(smoke) _=Smoke();
+                else{
+                    _=Task.Run(async ()=>{await Task.Delay(3500);updates.CleanWorkers(restart);});
+                }
                 return new {max=WindowState==WindowState.Maximized};
+            case "updateInfo":
+                return new {current=AppUpdate.Current,enabled=!smoke,updated=restart!=null&&!smoke,rollback,state=updates.State};
+            case "updatePause":updates.Pause();return null;
+            case "updateCheck":case "updateDownload":case "updateDiscard":case "updateInstall":
+                if(method=="updateInstall"){
+                    if(signingIn||inferences!=0||active.Count!=0)throw new UserError("模型仍在运行或登录，请稍后安装");
+                    installing=true;
+                }
+                try{
+                    var result=await Task.Run(()=>updates.Run(method,
+                        report=>Push(new {evt="chunk",id,delta=JsonSerializer.Serialize(report,Tools.Json)}),ct),ct);
+                    if(result.Phase=="installing"){
+                        closing=true;
+                        _=Dispatcher.BeginInvoke(Close);
+                    }
+                    return result;
+                }
+                finally{if(method=="updateInstall"&&!closing)installing=false;}
             case "min": WindowState=WindowState.Minimized;break;
             case "max": WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;break;
             case "close":Close();break;
@@ -285,6 +340,16 @@ internal sealed class Shell : Window
         }
         return null;
     }
+    bool AcceptUpdate()
+    {
+        if(restart==null)return true;
+        try{
+            using var ready=UpdateInstaller.Open(restart,"ready");
+            using var accept=UpdateInstaller.Open(restart,"accept");
+            ready.Set();
+            return acknowledged=accept.WaitOne(9000);
+        }catch{return false;}
+    }
     static bool IsApi(JsonElement cfg)=>cfg.Str("kind") is "chat" or "responses" or "anthropic";
     async Task Smoke()
     {
@@ -325,14 +390,17 @@ internal sealed class Shell : Window
                     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value)
                     el.dispatchEvent(new Event('input',{bubbles:true}));await wait(40)
                   }
-                  await click('按模型');await click('添加 API')
+                  await click('偏好设置')
+                  if(!document.querySelector('.update-settings')?.innerText.includes('__VERSION__')||
+                     !document.querySelector('[aria-label="自动检查更新"]'))throw Error('更新入口或版本号')
+                  await click('伙伴大厅');await click('按模型');await click('添加 API')
                   await fill('连接名称','本机接口');await fill('接口地址','__LOCAL__');await fill('模型 ID','local')
                   await click('保存');await click('本机接口');await click('选择玩法')
                   document.querySelector('.mode-card').click();await wait(60)
                   await click('开始聊天');await fill('消息','测试');await click('发送')
                 })().catch(e=>window.testIssue=e.message);
                 """;
-                await web.CoreWebView2.ExecuteScriptAsync(script.Replace("__LOCAL__",addr));
+                await web.CoreWebView2.ExecuteScriptAsync(script.Replace("__LOCAL__",addr).Replace("__VERSION__",AppUpdate.Current));
                 while(!timer.IsCancellationRequested)
                 {
                     await Task.Delay(120,timer.Token);
@@ -364,6 +432,7 @@ internal sealed class Shell : Window
                 throw new UserError("连接检查超时");
             },lifetime.Token);
             Console.WriteLine("WebView2 loaded");
+            if(!AcceptUpdate()){Fail("验证未获确认");return;}
             Close();
         }
         catch(Exception ex) { if(!lifetime.IsCancellationRequested)Fail("无法验证大厅 · "+ex.Message); }

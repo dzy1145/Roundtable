@@ -11,6 +11,9 @@ out = root / "publish"
 version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
 if not re.fullmatch(r"\d+\.\d+\.\d+", version):
     raise ValueError("版本号格式不符")
+notes = (root / "docs" / "releases" / (version + ".md")).read_text(encoding="utf-8").strip()
+if not notes or len(notes) > 8000:
+    raise ValueError("发布说明应在 1 到 8000 字之间")
 target = out / ("v" + version)
 if target.exists():
     raise FileExistsError("已存在同版本发布目录，请先核对旧版")
@@ -48,4 +51,9 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
     package.rename(target / package.name)
     with (target / "SHA256SUMS.txt").open("x", encoding="utf-8", newline="\n") as output:
         output.write(f"{checksum}  {package.name}\n{checks['同桌.exe']}  同桌.exe\n")
+    manifest = dict(version=version, name=package.name, size=(target / package.name).stat().st_size,
+                    sha256=checksum, notes=notes)
+    with (target / "Roundtable-update.json").open("x", encoding="utf-8", newline="\n") as output:
+        json.dump(manifest, output, ensure_ascii=False, indent=2)
+        output.write("\n")
     print(version, package.name, (target / package.name).stat().st_size, checksum)

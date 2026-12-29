@@ -1,6 +1,7 @@
 import {rpc, load, save, message, uid, clock, dateText, short} from './bridge.ts'
 import {catalog,asConfig,displayModel,isApi,modes,initialModels} from './types.ts'
 import {humanSeat,upgradeIdentity} from './identity.ts'
+import {newHunt,huntVote,huntPhases,huntPending,huntPrompt,huntRound,huntJournal,nextSpeaker,submitLine,applyHuntReply,startHuntVote,nextHunt,changeTopic} from './hunt.ts'
 import type {MysteryOptions} from './mystery.ts'
 import {newMystery,askQuestion,beginBallot,aiSeat,myTurn,computerTurns,mysteryPrompt,submitAI,replyToQuestion,cast,mysteryJournal} from './mystery.ts'
 import type {Seat,Room,Job,Config,Library,Model,Line,Client,World,Note,Mode,Team} from './types.ts'
@@ -14,7 +15,7 @@ import {bookmark,forkRoom} from './threads.ts'
 import type {Bookmark} from './types.ts'
 
 export type Page='home'|'settings'|'connections'|'teams'|'room'
-export type NewRoom={mode:Mode;name:string;context:string;seats:Seat[];world?:World;wolf?:{size:6|9;watch:boolean;local:boolean};under?:UnderOptions;soup?:SoupOptions;mystery?:MysteryOptions}
+export type NewRoom={mode:Mode;name:string;context:string;seats:Seat[];world?:World;wolf?:{size:6|9;watch:boolean;local:boolean};under?:UnderOptions;soup?:SoupOptions;mystery?:MysteryOptions;hunt?:number}
 const SYM='system'
 const nap=(duration:number)=>new Promise(resolve=>setTimeout(resolve,duration))
 function renameDuplicates(seats:Seat[],user:string){
@@ -170,7 +171,10 @@ class Desk{
     const r:Room={id:uid(),name:input.name.trim()||modes[input.mode],persona:human,user:human.name,avatar:human.avatar,color:human.color,
       seats,mode:input.mode,context:input.context,at:Date.now(),lines:[],limit:this.lib.limit,strategy:this.lib.strategy,
       world:input.world}
-    if(input.mystery){
+    if(input.hunt){
+      r.hunt=newHunt(input.hunt,seats,human)
+      r.persona=r.hunt.players[r.hunt.me-1]
+    }else if(input.mystery){
       r.mystery=newMystery(input.mystery,seats,this.lib.configs,human)
       r.persona=r.mystery.players[r.mystery.me-1]
     }
@@ -404,6 +408,56 @@ class Desk{
       this.finish(r,job)
     }catch(e){this.finish(r,job,e)}
   }
+  huntInput(r:Room,action:'say'|'vote'|'next'|'change'|'pass',value:string|number=''){
+    const g=r.hunt!
+    const before=g.phase
+    try{
+      if(action==='say')submitLine(g,g.me,String(value))
+      if(action==='vote')huntVote(g,g.me,Number(value))
+      if(action==='next')nextHunt(g)
+      if(action==='change')changeTopic(g)
+      if(action==='pass'&&before!=='debate')return
+      r.draft='';this.update(r)
+      if(this.jobs.has(r.id)||action==='next'||action==='change')return
+      const needed=g.phase==='debate'||huntPending(g).some(n=>n!==g.me)
+      if(needed&&(!this.errors.has(r.id)||before!==g.phase))this.safe(this.playHunt(r))
+    }catch(e){this.error(e)}
+  }
+  async playHunt(r:Room){
+    const g=r.hunt!,job=this.begin(r,huntPhases[g.phase])
+    const signal=job.abort.signal
+    const request=async(n:number)=>{
+      const heard=huntRound(g).debate.length
+      const {reply}=await this.ask(g.players[n-1],huntPrompt(g,n),job,false,false,r)
+      signal.throwIfAborted()
+      applyHuntReply(g,n,reply,heard);this.update(r)
+    }
+    try{
+      while(!g.result&&g.phase!=='between'){
+        signal.throwIfAborted()
+        const phase=g.phase
+        job.what=huntPhases[phase];this.refresh()
+        if(phase==='debate'){
+          // Leave space for interjections. Never switch a half-typed message into a ballot.
+          await nap(nextSpeaker(g,()=>0)?1300:2800);signal.throwIfAborted()
+          const n=nextSpeaker(g)
+          if(n)await request(n)
+          else if(r.draft?.trim())break
+          else{r.draft='';startHuntVote(g);this.update(r)}
+          continue
+        }
+        const actors=huntPending(g).filter(n=>n!==g.me)
+        if(!actors.length)break
+        await this.simultaneous(r,job,actors,request)
+        if(g.phase===phase)break
+      }
+      this.finish(r,job)
+    }catch(e){
+      const reason=message(e)
+      const known=reason.startsWith('已达到本局')||reason.startsWith('有临时会话')||reason.includes('选票')
+      this.finish(r,job,new Error(known?reason:'有玩家未完成，请检查模型连接后继续'))
+    }
+  }
   mysteryInput(r:Room,action:'question'|'answer'|'vote'|'begin',value:string|number=''){
     const g=r.mystery!
     const phase=g.phase
@@ -446,7 +500,8 @@ class Desk{
   }
   async export(r:Room){
     const lines=['# '+r.name,'',modes[r.mode]+' · '+dateText(Date.now()),'']
-    if(r.mystery)lines.push(...mysteryJournal(r.mystery))
+    if(r.hunt)lines.push(...huntJournal(r.hunt))
+    else if(r.mystery)lines.push(...mysteryJournal(r.mystery))
     else if(r.party)for(const row of publicJournal(r.party))lines.push(row,'')
     else if(r.game) for(const event of visible(r.game)){
       lines.push('**'+(event.who?player(r.game,event.who).seat.name:event.label)+'**　'+event.text,'')
@@ -456,6 +511,9 @@ class Desk{
   }
   async close(){
     this.jobs.forEach(j=>{if(j.canStop)j.abort.abort()})
+    await rpc('flushed',{ok:await this.flush()})
+  }
+  async flush(){
     for(const key of [...this.drafts.keys()]){
       const r=this.rooms.get(key)
       if(r)this.update(r,false)
@@ -465,7 +523,7 @@ class Desk{
       for(const [key,value] of this.unsaved)this.persist(key,value)
       await Promise.allSettled([...this.saves])
     }
-    await rpc('flushed',{ok:this.unsaved.size===0})
+    return this.unsaved.size===0&&!this.drafts.size&&!this.saves.size
   }
 }
 export const desk=new Desk()

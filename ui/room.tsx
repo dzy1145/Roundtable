@@ -7,6 +7,7 @@ import {clock,dateText,uid} from './bridge.ts'
 import {Avatar,Avatars,CopyButton,Field,IconButton,Markdown,Modal,ModeIcon,Select,Confirm,Segmented} from './widgets.tsx'
 import {PersonalCard} from './person.tsx'
 import {MysteryRoom} from './mysteryroom.tsx'
+import {HuntRoom} from './huntroom.tsx'
 import {SeatEditor,buttons} from './connections.tsx'
 import {Setup,StrategyFields} from './lobby.tsx'
 import {WolfRoom} from './wolfroom.tsx'
@@ -40,7 +41,7 @@ export function RoomControls({r,close}:{r:Room;close:()=>void}){
     <Field label="房间名称"><input aria-label="房间名称" value={name} maxLength={45} onChange={e=>rename(e.target.value)}/></Field>
     {isTalk&&<StrategyFields value={strategy} limit={limit} change={(s,n)=>{style(s);cap(n)}}/>}
     {isTalk&&<Field label="房间约定"><textarea rows={3} value={ctx} maxLength={4000} onChange={e=>context(e.target.value)}/></Field>}
-    {!r.mystery&&<Field label="伙伴与模型" optional={isTalk&&<IconButton label="邀请伙伴" disabled={saving||r.seats.length>=12} onClick={()=>add(true)}><Plus size={16}/></IconButton>}>
+    {!r.mystery&&!r.hunt&&<Field label="伙伴与模型" optional={isTalk&&<IconButton label="邀请伙伴" disabled={saving||r.seats.length>=12} onClick={()=>add(true)}><Plus size={16}/></IconButton>}>
       <div className="groupbox">
         {members.map(s=><div className="row members" key={s.id}>
           <button className="row personline grow" disabled={saving||s.manual} onClick={()=>show(s)}><Avatar n={s.avatar} color={s.color} size={28}/><span className="grow clip">{s.name}</span><span className="sub">{bindLabel(s,desk.lib.configs)}</span><ChevronRight size={14}/></button>
@@ -280,11 +281,11 @@ export function RoomView({r}:{r:Room}){
   return <div className="room">
     <div className="room-top">
       <span className="room-symbol"><ModeIcon mode={r.mode} size={19}/></span>
-      <button className="col room-name" onClick={()=>show(true)}><strong className="clip">{r.name}</strong><span className="sub">{modes[r.mode]} · {r.mystery?r.mystery.labels.length?r.mystery.labels.length+' 款模型':r.mystery.players.length+' 人局':r.game?r.game.size+' 人局':r.seats.length+' 位伙伴'}</span></button>
+      <button className="col room-name" onClick={()=>show(true)}><strong className="clip">{r.name}</strong><span className="sub">{r.mode==='identity'&&r.mystery?'旧版身份局':modes[r.mode]} · {r.hunt?r.hunt.players.length+' 人局':r.mystery?r.mystery.labels.length?r.mystery.labels.length+' 款模型':r.mystery.players.length+' 人局':r.game?r.game.size+' 人局':r.seats.length+' 位伙伴'}</span></button>
       <div className="grow"/>
       <PersonalCard r={r}/>
-      {!talk&&!r.game?.winner&&!r.party?.result&&!r.mystery?.result&&<Pace r={r}/>}
-      {(r.game?.winner||r.party?.result||r.mystery?.result)&&<button className="btn mini" onClick={()=>setup(true)}><RefreshCw size={14}/>再来一局</button>}
+      {!talk&&!r.game?.winner&&!r.party?.result&&!r.mystery?.result&&!r.hunt?.result&&<Pace r={r}/>}
+      {(r.game?.winner||r.party?.result||r.mystery?.result||r.hunt?.result)&&<button className="btn mini" onClick={()=>setup(true)}><RefreshCw size={14}/>再来一局</button>}
       {talk&&<IconButton label="查找消息" onClick={()=>search(true)}><Search size={17}/></IconButton>}
       {talk&&<IconButton label="存档与回溯" disabled={desk.jobs.has(r.id)} onClick={()=>openTimeline(true)}><History size={17}/></IconButton>}
       {talk&&<IconButton label="用此队伍新建房间" onClick={()=>setup(true)}><MessageSquarePlus size={17}/></IconButton>}
@@ -292,7 +293,7 @@ export function RoomView({r}:{r:Room}){
       {!talk&&<IconButton label="导出记录" onClick={()=>desk.safe(desk.export(r))}><Download size={17}/></IconButton>}
       <IconButton label="房间设置" onClick={()=>show(true)}><Ellipsis size={20}/></IconButton>
     </div>
-    {talk?<Talk r={r} side={side} settings={()=>show(true)}/>:r.mystery?<MysteryRoom r={r}/>:r.party?<PartyRoom r={r}/>:<WolfRoom r={r}/>}
+    {talk?<Talk r={r} side={side} settings={()=>show(true)}/>:r.hunt?<HuntRoom r={r}/>:r.mystery?<MysteryRoom r={r}/>:r.party?<PartyRoom r={r}/>:<WolfRoom r={r}/>}
     {timeline&&<Timeline r={r} close={()=>openTimeline(false)}/>}
     {find&&<SearchLine r={r} close={()=>search(false)}/>}
     {options&&<RoomControls r={r} close={()=>show(false)}/>}

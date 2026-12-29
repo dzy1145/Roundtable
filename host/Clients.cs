@@ -150,7 +150,7 @@ internal static class Clients
         {
             _ = p.StandardError.ReadToEndAsync(ct);
             p.StandardInput.AutoFlush = true;
-            await p.StandardInput.WriteLineAsync("""{"id":1,"method":"initialize","params":{"clientInfo":{"name":"roundtable","version":"1.1.0"}}}""");
+            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{id=1,method="initialize",@params=new{clientInfo=new{name="roundtable",version=AppUpdate.Current}}}));
             while (await p.StandardOutput.ReadLineAsync(ct) is string line)
             {
                 var evt = JsonNode.Parse(line);

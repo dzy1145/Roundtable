@@ -21,12 +21,16 @@ const stamp=new Date().toISOString().replaceAll(/[-:.TZ]/g,'')
 const stage=resolve('.cache','release-'+stamp)
 mkdirSync(stage,{recursive:true})
 const read=path=>readFileSync(path,'utf8')
+const version=JSON.parse(read('package.json')).version
+if(!read('host/Roundtable.csproj').includes('<Version>'+version+'</Version>')||
+   !read('host/app.manifest').includes('version="'+version+'.0" name="Roundtable"')||
+   JSON.parse(read('package-lock.json')).version!==version)throw new Error('版本号不一致')
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const write=(filename,value)=>writeFileSync(join(stage,filename),value,{flag:'wx'})
 run(exe,'node_modules/typescript/bin/tsc','-p','tsconfig.json')
 run(exe,'scripts/build.mjs')
 run(exe,'--test','tests/*.test.mjs')
-for(const test of ['smoke','party-ui','mystery-ui','restore'])run(exe,'tests/'+test+'.mjs')
+for(const test of ['smoke','party-ui','mystery-ui','hunt-ui','restore','update-ui'])run(exe,'tests/'+test+'.mjs')
 run(dotnet,'publish','host/Roundtable.csproj','--no-restore','-c','Release','-o',join(stage,'native'),'-v:q')
 const file='同桌.exe'
 const deployed=join(stage,file)

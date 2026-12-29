@@ -1,4 +1,4 @@
-# 同桌 1.1.0 开发与验收记录
+# 同桌 1.2.0 开发与验收记录
 
 ## 选型
 
@@ -11,7 +11,7 @@
 | [DSH Tavern](https://github.com/flizzywine/dsh-tavern) | 基于 DSH 的角色卡与酒馆式角色扮演。 |
 | [AI Werewolf](https://github.com/ZhiqiangBao/ai-werewolf) | 真人与大模型混合参赛，独立上下文和观战。 |
 
-本项目自行实现窗口、通信、调度、游戏与存档。可用玩法包括群聊、日常世界、狼人杀、谁是卧底、海龟汤、谁是 AI 和猜模型。
+本项目自行实现窗口、通信、调度、游戏与存档。可用玩法包括群聊、日常世界、狼人杀、谁是卧底、海龟汤、谁是真人 和猜模型。
 
 ## 代码导航
 
@@ -26,7 +26,9 @@
 | 狼人杀规则、对局界面 | ui/wolf.ts、ui/wolfroom.tsx |
 | 两款推理游戏、词库、谜题、补位、用量 | ui/party.ts、ui/partyroom.tsx、ui/puzzles.ts、ui/cast.ts、ui/pace.tsx |
 | 个人角色、语气、分轮结算 | ui/identity.ts、ui/person.tsx、ui/voice.ts、ui/recap.tsx |
-| 谁是 AI 与猜模型 | ui/mystery.ts、ui/mysteryroom.tsx |
+| 谁是真人 | ui/hunt.ts、ui/huntroom.tsx |
+| 猜模型、旧版身份局 | ui/mystery.ts、ui/mysteryroom.tsx |
+| 应用内更新 | ui/updates.tsx、host/ReleaseFeed.cs、host/AppUpdate.cs、host/UpdateInstaller.cs |
 | 临时目录与定向会话清理 | host/TurnScope.cs |
 | 自动化验收 | tests/、host/Checks.cs |
 
@@ -50,6 +52,18 @@ python scripts/archive.py
 ```
 
 打包脚本支持从 DOTNET_ROOT、当前用户的 .dotnet 文件夹或 PATH 查找 SDK。打包会先做类型检查、构建、规则测试和无外网界面测试，接着发布单文件、执行原生检查及真实 WebView2 冒烟测试，最后校验并写入 publish。旧版同名文件有备份。发布物不包含账号、聊天数据、客户端本体或本机测试目录。第三方许可按实际使用的包整理在发布目录。
+
+## 1.2.0 更新协议与验证
+
+发布前将更新说明写入 docs/releases/版本号.md。归档脚本生成 ZIP、SHA256SUMS.txt 和 Roundtable-update.json，三者要一同上传至正式 Release。API 查询遇到限流或网络错误时，只接受从当前仓库 latest/download 跳转到同一仓库正式版本的更新清单，禁止由下载镜像提供校验信息。
+
+在打包并生成版本目录后运行 `node scripts/verify-update.mjs local`，依次检查成功升级和模拟启动失败后的回退。公开发布后运行 `node scripts/verify-update.mjs github`，从公开入口检查并下载更新，验证新程序的 SHA-256 与本机构建一致。
+
+- 正式版本标签使用 v主版本.次版本.修订号，资产名固定为 Roundtable-win-x64.zip。外部 ZIP 的 SHA-256 和长度取自 GitHub Releases 官方元数据。只读取根目录中的同桌.exe 和 SHA256SUMS.txt，校验内部摘要、产品名、版本、Windows GUI 类型和 x64 架构。更新器不执行下载包中的脚本，不请求提权。
+- 信任边界是 GitHub 仓库与 HTTPS。发布包尚无独立代码签名。下载缓存及助手位于本机数据目录的 Updates 子目录。确认安装后才重新检查正式版本，解压到程序同目录。助手验证父进程与自身一致，在父进程正常退出后用 File.Replace 交换文件。新进程加载数据和大厅后才发送就绪信号，未成功启动时尝试恢复旧版。
+- 原生模拟测试覆盖版本排序、降级与预发布拦截、重定向限制、断点续传、错误摘要、危险路径、重复文件、缓存变动、撤回版本及下载源切换。界面测试覆盖自动检查开关、后台下载、跳过版本、暂停、重试以及未保存时拒绝重启。
+- 隔离升级验证使用单独编译的 UPDATE_PROOF 低版本入口。正式包不包含该测试入口。低版本可读本地候选包或公开 GitHub 接口，真实执行校验、替换、启动和回退。测试进程使用临时 WebView2 数据目录和回环接口，不读取个人房间或调用外部模型。
+- 「谁是真人」模拟 3–12 人局，验证每轮淘汰、末两人胜利、真人出局、平票加投、插话和保密。界面回归覆盖两轮完整游戏、房间删除及两个旧版身份玩法的续玩。
 
 ## 1.1.0 验证范围
 

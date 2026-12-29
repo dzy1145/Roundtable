@@ -1,4 +1,5 @@
 import {sandbox} from './browser.mjs'
+import {newMystery} from '../ui/mystery.ts'
 import assert from 'node:assert/strict'
 const {browser,page,faults}=await sandbox()
 const button=name=>page.getByRole('button',{name,exact:true})
@@ -51,8 +52,16 @@ try{
   }
   assert.equal((await room()).mystery.questions.length,3)
   console.log('PASS 竞猜三轮同时交卷、积分榜与结算')
+  // Old versions can no longer be created in the lobby, but their saved
+  // states still need to support play, reveal, and permanent deletion.
   for(const variant of ['找出真人','谁在演 AI']){
-    await click('伙伴大厅');await setup('谁是 AI');await click(variant);await click('抽取身份')
+    const copy=await data()
+    const r={...match,mode:'identity',id:'old-table',name:variant}
+    r.mystery=newMystery({variant:variant==='找出真人'?'human':'robot',size:4},r.seats,copy.library.configs,r.persona)
+    copy['room-'+r.id]=r
+    copy.library.rooms.unshift({id:r.id,mode:r.mode,at:Date.now(),name:variant})
+    await page.evaluate(db=>sessionStorage.setItem('test-reload',JSON.stringify(db)),copy)
+    await page.reload();await click(variant)
     await page.evaluate(()=>{
       const s=window.testState;s.answers=[];s.ballots=[]
       s.respond=({prompt})=>prompt.includes('只回座号数字')?

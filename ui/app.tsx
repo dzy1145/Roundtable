@@ -9,6 +9,7 @@ import {Avatar,AvatarPick,IconButton,Field,Modal,ModeIcon,Segmented,TextSearch} 
 import {Connections} from './connections.tsx'
 import {Lobby,StrategyFields,Teams} from './lobby.tsx'
 import {RoomView} from './room.tsx'
+import {UpdateSettings,UpdateNotice,UpdatePanel} from './updates.tsx'
 import {modes} from './types.ts'
 import './style.css'
 import './pages.css'
@@ -47,6 +48,7 @@ function Sidebar({search}:{search:()=>void}){
       </button>)}
       {!l.rooms.length&&!small&&<div className="history-empty">还没有房间</div>}
     </div>
+    <UpdateNotice small={small}/>
     {desk.unsaved.size>0&&<button className="errorText" onClick={desk.retrySave}>{small?'重试':'保存失败 · 重试'}</button>}
     <button className={'account nav-link'+(desk.page==='settings'?' selected':'')} title="偏好设置" aria-label="偏好设置" onClick={()=>desk.setPage('settings')}><Avatar n={l.avatar} color={l.color} size={32} soft/>{!small&&<><b className="grow clip">{l.user==='我'?'我的资料':l.user}</b><Settings2 size={16}/></>}</button>
   </aside>
@@ -67,6 +69,7 @@ function Preferences(){
   const save=()=>{l.user=name.trim()||'我';l.avatar=avatar;l.color=color;desk.saveLib();desk.notify('已保存')}
   return <div className="scroll page"><div className="narrow">
     <div className="page-title"><h1>偏好设置</h1></div>
+    <UpdateSettings dirty={l.user!==name.trim()||avatar!==l.avatar||color!==l.color}/>
     <section className="list-section">
       <h3><UsersRound/>我的资料</h3>
       <div className="groupbox pref-box">
@@ -83,7 +86,6 @@ function Preferences(){
         <Segmented items={[['light',<><Sun size={15}/>浅色</>],['dark',<><Moon size={15}/>深色</>],['system',<><Monitor size={15}/>跟随系统</>]]} value={l.theme??'light'} set={t=>{l.theme=t;desk.saveLib()}}/>
       </Field></div>
     </section>
-    <div className="version">同桌 · Roundtable 1.1.0</div>
   </div></div>
 }
 function App(){
@@ -111,6 +113,7 @@ function App(){
       {desk.page==='settings'&&<Preferences/>}
       {desk.page==='room'&&desk.room&&<RoomView key={desk.room.id} r={desk.room}/>}
     </main>
+    <UpdatePanel/>
     {search&&<FindRoom close={()=>find(false)}/>}
     {desk.toast&&<div role="status" className="toast">{desk.toast}</div>}
   </div>
